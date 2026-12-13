@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mehuljain866/iDroid-Xclipse">Source repository</a> |
+  <a href="https://github.com/mehuljain866/LUNAI">Source repository</a> |
   <a href="rebrand.md">Complete rebrand record</a> |
   <a href="BRANDING.md">Branding and identity</a> |
   <a href="handoff.md">Engineering handoff</a> |
@@ -31,7 +31,7 @@ The product name and supplied crescent/Android/leaf artwork are **LUNAI**. The i
 
 The app's visible Android label is LUNAI. Some internal package, class, service, socket and guest filesystem names still contain `iDroid` or `xclipse`. These are compatibility identifiers inherited from the base project and the already-installed app; they are intentionally not mass-renamed. See [BRANDING.md](BRANDING.md).
 
-The repository's current GitHub slug is still `mehuljain866/iDroid-Xclipse`, and the active branch is `xclipse-s24fe`. Those are repository/branch identifiers, not the product's displayed name.
+The GitHub repository slug is `mehuljain866/LUNAI` (renamed from `mehuljain866/iDroid-Xclipse`), and the active branch is `xclipse-s24fe`. The branch name is a historical working identifier, not the product's displayed name.
 
 ## Target device
 

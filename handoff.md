@@ -1,36 +1,36 @@
 # LUNAI engineering handoff — Galaxy S24 FE
 
-**Updated:** 13 December 2026, 13:36 IST
+**Updated:** 13 December 2026, 15:08 IST
 **Product:** LUNAI
 **Target:** Samsung Galaxy S24 FE (`SM-S721B`, Exynos 2400e / `s5e9945`, Xclipse 940, 8 GB RAM)
 **Branch:** `xclipse-s24fe`
 **Guest:** iOS 27.2.1 (`24B156`), identity `iPhone14,7`
 **Working repository:** `C:\Users\mehul\D\Projects\LUNAI` (Windows junction alias to the existing worktree at `C:\Users\mehul\D\Projects\iDroid Xclipse`; the underlying folder could not be renamed while Windows had it open)
-**Remote:** `https://github.com/mehuljain866/iDroid-Xclipse.git`
+**Remote:** `https://github.com/mehuljain866/LUNAI.git`
 
-This is the continuation point for the next development session. Preserve uncommitted work. No commit or push has been made.
+This is the continuation point for the next development session.
 
 ---
 
-## 1. LUNAI identity and branding
+## 1. LUNAI identity, GitHub rename, and logo update
 
-The project is now visibly named **LUNAI**. The icon and wordmark supplied on 13 December are now represented by editable SVG artwork and generated Android vector resources.
+The project is visibly named **LUNAI**, the GitHub repository was renamed from `mehuljain866/iDroid-Xclipse` to **`mehuljain866/LUNAI`** (updating `UpdateCheck.java`, `origin`, and project docs), and the SVG artwork/VectorDrawables were updated to the supplied Apple-crescent + nestled Android + emerald leaf design (`#1F2A3C` / `#1DBA84` on `#FFFFFF`).
 
-- `assets/lunai-app-icon.svg` — crescent, Android figure and green leaf.
-- `assets/lunai-wordmark.svg` — complete PROJECT LUNAI vertical wordmark.
-- `assets/lunai-wordmark-text.svg` — text lockup used by Android's system splash.
+- `assets/lunai-app-icon.svg` — traced from the supplied 1024×1024 emblem (`#1F2A3C` + `#1DBA84`).
+- `assets/lunai-wordmark.svg` — complete PROJECT LUNAI vertical wordmark using the updated emblem.
+- `assets/lunai-wordmark-text.svg` — text lockup used by Android's system splash (`#1F2A3C`).
 - `tools/gen_lunai_branding.py` — generator for Android VectorDrawables.
 - `app/res/drawable/ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml` — adaptive launcher layers.
 - `app/res/drawable/lunai_splash_emblem.xml`, `lunai_wordmark.xml`, `lunai_wordmark_text.xml` — system/in-app splash artwork.
 - `app/res/mipmap-anydpi-v26/ic_launcher.xml` — adaptive launcher references.
 - `app/res/values-v31/themes.xml` — Android 12+ white splash, LUNAI emblem and wordmark.
-- `app/src/dev/idroid/panel/BootAnimation.java` and `PanelView.java` — in-guest startup wordmark and white splash.
-- Android app label is `LUNAI`; English and Chinese resource strings now use LUNAI.
-- Accent/leaf colour is `#74BF26`; launcher/splash background is white.
+- `app/res/values/colors.xml` — white launcher background, `#1DBA84` accent/ok leaf green.
+- `app/src/dev/idroid/panel/BootAnimation.java`, `PanelView.java`, `UpdateCheck.java` — in-guest wordmark, white splash, and `mehuljain866/LUNAI` release lookup.
+- Android app label is `LUNAI`; English and Chinese resource strings use LUNAI.
+- Accent/leaf colour is `#1DBA84` (`#1F2A3C` slate navy foreground); launcher/splash background is white.
+- All SVG and Android XML resources parsed cleanly after generation; Java host tests and local signed `build/apk/LUNAI-local.apk` compilation (`aapt2` + `javac` + `d8` + `zipalign` + `apksigner` with `build/debug.keystore`) succeeded.
 
-The Android vector XML resources were generated and parsed successfully with Python's XML parser. This is source/resource validation only; no APK has been built or inspected on-device since the branding change.
-
-Read [BRANDING.md](BRANDING.md) before changing names or identifiers. In particular, keep the already-installed app package `dev.xclipse.runner`, Java package `dev.idroid.panel`, internal service IDs/socket names and guest filesystem conventions stable. They are implementation identifiers and are not the visible brand. The GitHub slug and branch also still carry their historical names. The upstream `site/` folder/`idroid.run` workflow were deliberately not changed.
+Read [BRANDING.md](BRANDING.md) before changing names or identifiers. Keep the already-installed app package `dev.xclipse.runner`, Java package `dev.idroid.panel`, internal service IDs/socket names, guest filesystem conventions, and `xclipse-s24fe` branch name stable unless performing a dedicated compatibility migration. The upstream `site/` folder and `idroid.run` workflow remain untouched.
 
 ## 2. Current objective
 
@@ -129,36 +129,22 @@ The existing dirty camera changes must be preserved:
 
 The provider's custom synchronized-group ABI/vtable and exported class-ID symbol are still speculative until an Xcode link and device runtime confirm them. Check the whole diff before further edits.
 
-## 8. Checks completed
+## 8. Checks and live device state
 
-- Java host tests passed: `TorchLinkTest`, `IpaSpaceTest`, `InstallJobsTest`.
-- A focused temporary Go harness ran the camera generator and its tests against the actual extracted iPhone14,7 D27 `AVCaptureSession.plist`; both `TestCameraProfileAgainstActualD27` and `TestCameraInstallAndUpgrade` passed.
-- The full `go test ./...` does not build on this Windows host because the APFS dependency's `lzfse-cgo` native symbols are unavailable for Windows. The focused harness bypassed only the unrelated APFS/LZFSE path.
-- `gofmt` was run on `camera.go` and `camera_test.go`.
-- Android branding XML resources were generated and XML-parsed successfully.
-- `git diff --check` passed earlier; rerun after this branding/documentation pass.
+- CI build `LUNAI-ec16120` (run `49088743933`) compiled `ISP.mediacapture` (`94,256` B), `libfwprep.so`, `libikernel.so`, and GPU libraries.
+- Re-signed APK (`0.6-lunai-a44a830`, `347`) was installed in-place via `adb install -r`, `files/keep-camera-plist` was removed, and `libfwprep.so camera` generated the new `11,228`-byte `AVCaptureSession.plist` + copied `94,256`-byte `ISP.mediacapture` (`fwprep-camera.log` empty, exit 0).
+- On launching `Camera.app` with the `ec16120` `ISP.mediacapture` + `AVCaptureSession.plist`, the camera preview feed was black (`2.1x`, `1..5` without `0.5`), no `iDroidCamera` stream-open messages arrived in `logcat`, and `ikernel.log` recorded repeated `cameracaptured` `abort()` (`brk` signal 5).
+- Code audit suspect in `guest/camera/provider.m`: `default_output_enabled()` initializes `"PrimaryScaler": @YES`, and `start_stream()` rejects with `-12780` if any enabled output lacks a `PixelBufferHandler` + `BufferPool` — plus `FigCaptureSynchronizedStreamsGroupGetClassID` / `ModuleInfo` behavior in `cameracaptured` still needs live `--log trap` stderr capture upon opening `Camera.app`.
+- Latest local APK (`build/apk/LUNAI-local.apk`) has been rebuilt and signed with `build/debug.keystore` using the updated `#1F2A3C`/`#1DBA84` LUNAI logo SVGs/drawables and `mehuljain866/LUNAI` repo link; Java host tests (`TorchLinkTest`, `IpaSpaceTest`, `InstallJobsTest`) and all SVG/XML parses passed.
+- ADB disconnected before the updated logo APK could be installed or `cameracaptured`'s on-Camera-launch `camera-provider` stderr could be captured.
 
-## 9. Not yet done
+## 9. Exact next verification sequence
 
-- No arm64e provider build: this Windows host has no Xcode/iOS SDK. A macOS host with Xcode 27.2/iOS SDK is required.
-- No APK build after the latest source/branding changes.
-- No updated app installed on the phone.
-- ADB was disconnected at the end of the prior camera work.
-- No live verification that ModuleInfo reads succeed, synchronized group is accepted, or 0.5× selects Camera2 physical ID `2`.
-- No verification of the new Android icon, system splash or in-app wordmark on the handset.
-- No commit or push.
-
-## 10. Exact next verification sequence
-
-1. On a macOS/Xcode 27.2 host, inspect the diff and build `scripts/build-camera.sh`; verify the group class-ID symbol and provider ABI link.
-2. Run the fwprep camera tests in a supported host environment and build the Android APK with the Android SDK/NDK.
-3. Install the APK with `adb install -r` (do not uninstall either the LUNAI package or the official iDroid reference package).
-4. Boot and inspect logs: successful ModuleInfo copy, D27 sensor IDs, sync-group creation, CMCapture discovery of Back Dual Wide Camera, no "Could not find sync group".
-5. Select 0.5× and confirm physical camera ID `2`; select 1× and confirm ID `5`; ensure frames continue. Verify full-size stills remain 4000×3000 / 4080×3060.
-6. Measure the actual startup zoom before changing calibration. Test Photo first; then Video.
-7. Once the regenerated profile is authoritative and verified, remove the temporary keep-profile marker and revert its preservation guard.
-8. Verify the launcher, themed icon, Android system splash and LUNAI guest boot splash on-device.
-9. Re-run all available host tests, `git diff --check`, inspect `git status`, then prepare a clean review. Do not commit/push without an explicit request.
+1. Reconnect Galaxy S24 FE over USB (`adb devices -l`), then run `adb install -r build/apk/LUNAI-local.apk` to install the updated logo + `mehuljain866/LUNAI` APK over `dev.xclipse.runner`.
+2. Verify launcher icon, monochrome icon, Android 12+ splash, and in-app PROJECT LUNAI splash on screen.
+3. Boot with `--log trap --only cameracaptured,Camera,backboardd --guest-env OS_ACTIVITY_DT_MODE=1` in `files/ikernel.args`, open `Camera.app`, capture `camera-provider` / `CMCapture` / `abort()` lines after opening `Camera.app`, then remove `files/ikernel.args`.
+4. Fix the `cameracaptured` abort / empty-feed regression in `guest/camera/provider.m` (check `default_output_enabled()`, `SupportedSynchronizedStreamsGroups`, and `ModuleInfo`), rebuild via CI (`xcode-27`), and verify `0.5×` (`phys=2`), `1×` (`phys=5`), full stills (`4000×3000` / `4080×3060`), and Video.
+5. Once the regenerated profile is authoritative and verified, remove the temporary `keep-camera-plist` guard in `GuestFiles.java`.
 
 ---
 

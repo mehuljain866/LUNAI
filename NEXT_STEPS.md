@@ -65,7 +65,7 @@ The source artwork and app resources are in place, but no Android APK or phone s
 - Verify the in-guest startup splash shows the full PROJECT LUNAI wordmark on white, followed by the guest display.
 - Check both English and Chinese first-run/settings strings.
 - Keep the installed Android package `dev.xclipse.runner` and internal Java namespace `dev.idroid.panel` stable. These are migration-sensitive implementation IDs, not display branding.
-- The GitHub slug `mehuljain866/iDroid-Xclipse` and branch `xclipse-s24fe` remain unchanged. Rename those through GitHub/branch migration only as a separate operation; do not rewrite remotes speculatively.
+- The GitHub repository has been renamed to `mehuljain866/LUNAI` (`UpdateCheck.java` and repository links updated); branch `xclipse-s24fe` remains unchanged unless migrated separately.
 - Do not touch the inherited upstream `site/` and `idroid.run` Pages workflow until a LUNAI domain/site has been approved.
 
 ## 3. GPU / Xclipse 940 investigation — separate workstream

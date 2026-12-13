@@ -4,7 +4,7 @@
 **Primary device:** Samsung Galaxy S24 FE — SM-S721B — Exynos 2400e (S5E9945) — Xclipse 940 — 8 GB RAM
 **Android environment:** Android 17 / API 37; kernel 6.1.162-android14-11
 **Guest environment:** iOS 27.2.1 (24B156), iPhone14,7 identity
-**Project fork:** [mehuljain866/iDroid-Xclipse](https://github.com/mehuljain866/iDroid-Xclipse)
+**Project fork:** [mehuljain866/LUNAI](https://github.com/mehuljain866/LUNAI)
 **Active branch:** `xclipse-s24fe`
 **Upstream:** [tiann/iDroid](https://github.com/tiann/iDroid)
 
@@ -198,7 +198,7 @@ Use a fixed baseline and record:
 
 - Commit `7cf7ad0` originally built the GPU library, Metal bundle, GPU host, Turnip package, ikernel and camera provider, then failed at APK version naming because the branch had no tag and generated `0.0-unknown`.
 - Commit `dd4dedf` added a fallback version name for non-tag fork builds.
-- GitHub Actions run [49068303638](https://github.com/mehuljain866/iDroid-Xclipse/actions/runs/49068303638) completed successfully.
+- GitHub Actions run [49068303638](https://github.com/mehuljain866/LUNAI/actions/runs/49068303638) completed successfully.
 - A successful CI build establishes build/package success, not end-to-end Camera.app or Xclipse performance success.
 
 ## 8. Other known workstreams (deferred)
@@ -231,8 +231,8 @@ There is no measured reason for a wholesale language rewrite.
 
 ## 10. Source and project reference index
 
-- [Fork repository](https://github.com/mehuljain866/iDroid-Xclipse)
-- [Fork branch](https://github.com/mehuljain866/iDroid-Xclipse/tree/xclipse-s24fe)
+- [Fork repository](https://github.com/mehuljain866/LUNAI)
+- [Fork branch](https://github.com/mehuljain866/LUNAI/tree/xclipse-s24fe)
 - [Upstream iDroid](https://github.com/tiann/iDroid)
 - [S24 FE fork audit](docs/S24FE_FORK_LOG.md)
 - [Current engineering handoff](handoff.md)
@@ -357,7 +357,7 @@ The group implementation follows the iOS CMCapture wrapper's observed contract: 
 
 The fork's visible product name is now LUNAI. The supplied crescent/Android/leaf icon and PROJECT LUNAI wordmark are stored as SVG sources in assets/ and rendered to Android VectorDrawables by tools/gen_lunai_branding.py. The Android manifest label, English/Chinese visible strings, adaptive launcher layers, Android 12+ system splash, and in-app guest boot splash now use LUNAI. Android vector XML resources were regenerated and parsed successfully.
 
-The installed Android package dev.xclipse.runner and Java namespace dev.idroid.panel were deliberately retained. Internal service identifiers, guest filesystem paths and sockets remain unchanged for compatibility. The GitHub slug mehuljain866/iDroid-Xclipse and branch xclipse-s24fe also remain unchanged. The inherited site/ and idroid.run Pages workflow have not been touched.
+The installed Android package dev.xclipse.runner and Java namespace dev.idroid.panel were deliberately retained. Internal service identifiers, guest filesystem paths and sockets remain unchanged for compatibility. In the subsequent repository-rename pass, the GitHub slug was renamed from `mehuljain866/iDroid-Xclipse` to `mehuljain866/LUNAI` (branch `xclipse-s24fe` kept). The inherited site/ and idroid.run Pages workflow have not been touched.
 
 ### OneiOS implementation comparison
 

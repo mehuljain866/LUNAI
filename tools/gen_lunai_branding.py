@@ -42,7 +42,7 @@ def generate(svg_name, out_name, width_dp, height_dp, monochrome=False, scale=1.
                 attr("pathData", d)[0]: d,
             })
         elif tag == "path":
-            fill = "#FFFFFFFF" if monochrome else node.attrib.get("fill", "#1E1E1E")
+            fill = "#FFFFFFFF" if monochrome else node.attrib.get("fill", "#1F2A3C")
             ET.SubElement(drawing, "path", {
                 attr("fillColor", fill)[0]: fill,
                 attr("fillType", "evenOdd")[0]: "evenOdd",

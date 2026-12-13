@@ -17,4 +17,4 @@ The Android robot element in the supplied artwork is subject to the applicable A
 
 The package `dev.xclipse.runner`, Java namespace `dev.idroid.panel`, internal socket/action names and guest paths retain legacy identifiers for compatibility with the already-installed app and guest data. They are not the product's visible name. See [BRANDING.md](BRANDING.md) before changing any of them.
 
-The repository slug `mehuljain866/iDroid-Xclipse` and branch `xclipse-s24fe` also remain unchanged at present. The upstream `site/` directory and its `idroid.run` publishing workflow have deliberately been left alone; a LUNAI web domain and Pages deployment must be configured separately.
+The GitHub repository slug is now `mehuljain866/LUNAI`, while branch `xclipse-s24fe` remains unchanged at present. The upstream `site/` directory and its `idroid.run` publishing workflow have deliberately been left alone; a LUNAI web domain and Pages deployment must be configured separately.

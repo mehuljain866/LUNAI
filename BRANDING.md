@@ -26,7 +26,7 @@ Regenerate with:
 python tools/gen_lunai_branding.py
 ```
 
-The primary colors are near-black `#1E1E1E` and leaf green `#74BF26`, on white.
+The primary colors are slate navy `#1F2A3C` and emerald leaf green `#1DBA84`, on white.
 
 ## Stable internal identifiers
 
@@ -36,13 +36,13 @@ The visible product name has changed, but some implementation identifiers remain
 - Java source namespace: `dev.idroid.panel`.
 - Internal app service/actions, socket names and native library names containing `idroid` or `xclipse`.
 - Guest filesystem directories and daemon/driver bundle paths containing `idroid`.
-- The active Git branch `xclipse-s24fe` and the current GitHub repository slug `mehuljain866/iDroid-Xclipse`.
+- The GitHub repository slug `mehuljain866/LUNAI` (renamed from `mehuljain866/iDroid-Xclipse`) and the active Git branch `xclipse-s24fe`.
 
 These are compatibility identifiers, not display branding. Renaming them is a separate migration: package changes can make Android install a second app rather than update the existing app, and path/socket changes can strand an existing guest root or break inter-process communication. Do not perform a global string replacement.
 
 ## Repository and website status
 
-The current GitHub repository slug and branch retain their historical names for now. The Android app's display label, UI strings, artwork, splash, update-check target and LUNAI documentation use the LUNAI identity.
+The GitHub repository has been renamed to `mehuljain866/LUNAI`, while the branch `xclipse-s24fe` retains its historical name for now. The Android app's display label, UI strings, artwork, splash, update-check target and LUNAI documentation use the LUNAI identity.
 
 The inherited `site/` directory and `idroid.run` Pages workflow are upstream iDroid assets. They have not been modified or republished under LUNAI. A LUNAI website/domain is a separate task and needs its own approved destination before the Pages configuration is changed.
 

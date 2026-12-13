@@ -30,8 +30,8 @@ strings: the installed Android package is `dev.xclipse.runner`, the Java namespa
 perform a global rename. The artwork source and generator are
 `assets/lunai-*.svg` and `tools/gen_lunai_branding.py`.
 
-The current GitHub slug (`mehuljain866/iDroid-Xclipse`) and branch (`xclipse-s24fe`)
-remain legacy repository identifiers. The `site/` tree and `idroid.run` workflow are
+The GitHub repository slug is `mehuljain866/LUNAI` (renamed from `mehuljain866/iDroid-Xclipse`);
+the branch (`xclipse-s24fe`) remains a legacy repository identifier. The `site/` tree and `idroid.run` workflow are
 upstream assets and must not be republished as LUNAI without a separate approved site.
 
 ## Non-negotiable rules
