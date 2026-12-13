@@ -15,6 +15,7 @@ Developer and technical documentation for **LUNAI**, a device-focused iDroid for
 ## Project status and identity
 
 - [Top-level README](../README.md) — project overview and current engineering status.
+- [Complete rebrand record](../rebrand.md) — full asset previews, all files changed in the rebrand commit, compatibility notes and verification state.
 - [BRANDING.md](../BRANDING.md) — LUNAI artwork, visible identity and intentionally retained internal identifiers.
 - [TRADEMARKS.md](../TRADEMARKS.md) — name, artwork, attribution and independence notes.
 - [handoff.md](../handoff.md) — exact state at the latest engineering handoff.

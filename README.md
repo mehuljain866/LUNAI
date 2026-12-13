@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/mehuljain866/iDroid-Xclipse">Source repository</a> |
+  <a href="rebrand.md">Complete rebrand record</a> |
   <a href="BRANDING.md">Branding and identity</a> |
   <a href="handoff.md">Engineering handoff</a> |
   <a href="NEXT_STEPS.md">Next steps</a>
@@ -70,7 +71,7 @@ The source tree now contains a candidate repair:
 
 **This is not yet a verified camera fix.** The candidate Objective-C provider has not been compiled for arm64e with Xcode, installed, or exercised in Camera.app. The apparent 2× Photo/Video startup value also remains to be captured after the dual-wide device exists; no zoom calibration has been changed to mask the symptom.
 
-For the exact runtime evidence and verification sequence, see [handoff.md](handoff.md), [NEXT_STEPS.md](NEXT_STEPS.md) · [Device research log](LUNAI_Exynos_Research_Log.md), and [docs/S24FE_FORK_LOG.md](docs/S24FE_FORK_LOG.md).
+For the exact runtime evidence and verification sequence, see [handoff.md](handoff.md), [NEXT_STEPS.md](NEXT_STEPS.md), [LUNAI_Exynos_Research_Log.md](LUNAI_Exynos_Research_Log.md), [rebrand.md](rebrand.md), and [docs/S24FE_FORK_LOG.md](docs/S24FE_FORK_LOG.md).
 
 ### Graphics
 
