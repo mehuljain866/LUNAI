@@ -154,11 +154,14 @@ jobs:
 
       - name: APK
         run: |
+          if ! git describe --tags --match 'v[0-9]*' >/dev/null 2>&1; then
+            export VERSION_NAME="0.6-xclipse-$(git rev-parse --short HEAD)"
+          fi
           scripts/build-apk.sh | tee build/apk.log
           # Every part is in it: build-apk.sh only warns about a missing one.
           if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
-          NAME=iDroid-${GITHUB_REF_NAME//\//-}
-          [[ "$GITHUB_REF" == refs/tags/* ]] || NAME=iDroid-$(git rev-parse --short HEAD)
+          NAME=XclipseRunner-${GITHUB_REF_NAME//\//-}
+          [[ "$GITHUB_REF" == refs/tags/* ]] || NAME=XclipseRunner-$(git rev-parse --short HEAD)
           mkdir -p out && cp build/apk/idroid.apk "out/$NAME.apk"
           (cd out && shasum -a 256 "$NAME.apk" | tee "$NAME.apk.sha256")
           echo "NAME=$NAME" >> "$GITHUB_ENV"
