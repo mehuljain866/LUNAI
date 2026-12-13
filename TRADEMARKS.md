@@ -1,49 +1,20 @@
-# The iDroid name and picture
+# LUNAI name and artwork
 
-iDroid's code is free software under the GNU GPL, version 3 or later ([LICENSE](LICENSE)).
-The GPL is a copyright license: it lets anyone use, change and pass on the code. It gives
-no right to the project's name and picture. As section 7(e) of the GPL allows, this is an
-additional term on the whole of iDroid: **its license grants no rights under trademark
-law to the name "iDroid" or to the project's picture**.
+LUNAI is the product identity used by this device-focused fork of [iDroid](https://github.com/tiann/iDroid). The product name and the crescent/Android/leaf emblem and PROJECT LUNAI wordmark are the artwork supplied for this fork on 13 December 2026 and traced into editable SVG source under `assets/`.
 
-The picture is the Android robot with an apple on its belly: the app's launcher icon,
-its boot picture and animation, and the website's logo (`tools/gen_logo.py` and what it
-writes, `app/src/dev/idroid/panel/BootAnimation.java`). The Android robot on its own is
-Google's, shared under the
-[Creative Commons 3.0 Attribution License](https://creativecommons.org/licenses/by/3.0/);
-anyone may use the robot under that license. What is reserved is the picture as a whole,
-as the sign of this project.
+The repository's code remains distributed under the licence stated by each source file and the top-level GNU GPL, version 3 or later. The GPL is a copyright licence; it does not grant ownership of a project's name, logo or other marks.
 
-## What you may do
+The Android robot element in the supplied artwork is subject to the applicable Android/Google artwork terms. LUNAI is an independent project and is not affiliated with or endorsed by Apple, Google or Samsung. iOS and iPhone are trademarks of Apple Inc.; Android is a trademark of Google LLC; Samsung and Galaxy are trademarks of Samsung Electronics.
 
-- Say what your work is and where it comes from: "based on iDroid", "a fork of iDroid",
-  "works with iDroid".
-- Pass on the project's own releases unchanged, with their name and icon, and build an
-  unchanged tagged release from its source and pass that on under the same name.
-- Write about the project, review it, teach with it, and show its name and picture when
-  you do.
+## Using LUNAI branding
 
-## What you may not do
+- Use **LUNAI** or **PROJECT LUNAI** for this fork and builds made from its changed source.
+- Keep the supplied LUNAI artwork with LUNAI builds; do not substitute the upstream iDroid logo.
+- When describing the source lineage, use wording such as "LUNAI, based on iDroid" and retain the upstream source attribution and licence notices.
+- Do not claim that Apple, Google, Samsung or the upstream iDroid project makes, tests, approves or endorses LUNAI.
 
-- Put the name or the picture on a changed version: a fork, a build with other code, a
-  repackaged app. Give it a name and an icon of its own.
-- Use a name or a picture so close to iDroid's that people would take your work for the
-  project's, or say or suggest that the project made, tested or endorses your work.
-- Publish a changed version under the app's Android package name, `dev.idroid.panel`.
-  Android takes the package name as the app's identity: an app with the same name can
-  install as an update over the project's own.
+## Stable implementation identifiers
 
-## A fork, in practice
+The package `dev.xclipse.runner`, Java namespace `dev.idroid.panel`, internal socket/action names and guest paths retain legacy identifiers for compatibility with the already-installed app and guest data. They are not the product's visible name. See [BRANDING.md](BRANDING.md) before changing any of them.
 
-Change, before you publish anything built from changed code:
-
-| What | Where |
-| --- | --- |
-| the app's name | `android:label` in `app/AndroidManifest.xml`, the strings that name the app in `app/res/values*/strings.xml` |
-| the package name | `package` in `app/AndroidManifest.xml`, and the Java package `dev.idroid.panel` |
-| the icon and the boot picture | `tools/gen_logo.py` and what it writes (`app/res/drawable/ic_launcher_*.xml`, `assets/idroid-*.svg`), `BootAnimation.java` |
-
-Questions about using the name or the picture: open an issue.
-
-iOS and iPhone are trademarks of Apple Inc.; Android is a trademark of Google LLC. iDroid
-is not affiliated with or endorsed by Apple or Google.
+The repository slug `mehuljain866/iDroid-Xclipse` and branch `xclipse-s24fe` also remain unchanged at present. The upstream `site/` directory and its `idroid.run` publishing workflow have deliberately been left alone; a LUNAI web domain and Pages deployment must be configured separately.

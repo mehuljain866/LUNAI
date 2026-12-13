@@ -1,11 +1,11 @@
 # AGENTS.md
 
-Guidance for coding agents working in the iDroid repository. Read this file first; load the
+Guidance for coding agents working in LUNAI, a device-focused fork based on iDroid. Read this file first; load the
 deeper references under `docs/` and `gpu/` only when your task touches those areas.
 
 ## Project overview
 
-iDroid runs the user space of an unmodified iOS firmware (`iOS 27.2.1` / `24B156` for
+LUNAI runs the user space of an unmodified iOS firmware (`iOS 27.2.1` / `24B156` for
 `iPhone14,7`) natively on arm64 Android inside an ordinary app, without root or CPU
 emulation:
 
@@ -19,6 +19,20 @@ emulation:
   initializes the Data volume.
 - **Hardware rendering:** Metal runs on Android Vulkan through `reims-vgpu` + `metal2vulkan`
   (`gpu/`), falling back to CPU rendering when unavailable.
+
+## LUNAI product identity
+
+LUNAI is the visible product name and branding for this fork. The app label, resources,
+splash screens and documentation use LUNAI. Read [BRANDING.md](BRANDING.md) before
+renaming package identifiers, socket/action names, guest paths or other compatibility
+strings: the installed Android package is `dev.xclipse.runner`, the Java namespace is
+`dev.idroid.panel`, and many low-level paths/services retain `idroid` names. Do not
+perform a global rename. The artwork source and generator are
+`assets/lunai-*.svg` and `tools/gen_lunai_branding.py`.
+
+The current GitHub slug (`mehuljain866/iDroid-Xclipse`) and branch (`xclipse-s24fe`)
+remain legacy repository identifiers. The `site/` tree and `idroid.run` workflow are
+upstream assets and must not be republished as LUNAI without a separate approved site.
 
 ## Non-negotiable rules
 
@@ -52,7 +66,7 @@ emulation:
   (`git rebase -i --autosquash refs/idroid/base`). Then run `scripts/gpu-sources.sh save` to
   export the patches ([gpu/README.md](gpu/README.md), "The patches"). Never commit anything
   under `work/` or `build/`.
-- **Android app execution model.** `app/` (`dev.idroid.panel`) is plain Java with no Gradle
+- **Android app execution model.** `app/` (manifest package `dev.xclipse.runner`; Java namespace `dev.idroid.panel`) is plain Java with no Gradle
   (`scripts/build-apk.sh`). The app itself can only execute binaries packaged as native
   libraries (`lib/arm64/lib*.so`); however, `adb shell run-as dev.idroid.panel` can execute
   binaries placed in `files/dev/` for fast iteration without rebuilding the APK.
@@ -62,16 +76,16 @@ emulation:
 | Path | Role |
 | --- | --- |
 | `kernel/` | `ikernel` (C++20 static arm64 binary): traps, BSD, Mach/IPC/MIG, VM, IOKit, IOSurface, host links; `kernel/gen/` holds generated tables |
-| `app/` | Android app (`dev.idroid.panel`, plain Java + JNI, no Gradle): setup guide, boot, screen/display relay, touch, audio, IPA installer |
+| `app/` | Android app (`dev.xclipse.runner`; Java namespace `dev.idroid.panel`; plain Java + JNI, no Gradle): setup guide, boot, screen/display relay, touch, audio, IPA installer |
 | `gpu/` | Hardware rendering: `gpu-host`, patches to `reims-vgpu`/`metal2vulkan`, iOS Metal bundle compat stubs, device records, GPU tests & perf scripts |
-| `guest/` | iDroid code running inside iOS (arm64e, iOS SDK): speaker audio and haptics plugin (`guest/audio/`), IPv4 DNS bridge (`guest/dns/`), IPA installer daemon (`guest/installer/`) |
+| `guest/` | LUNAI guest-side components running inside iOS (arm64e, iOS SDK): speaker audio and haptics plugin (`guest/audio/`), IPv4 DNS bridge (`guest/dns/`), IPA installer daemon (`guest/installer/`) |
 | `tools/fwprep/` | Firmware preparation tool (Go + cgo LZFSE), built for both Android and host |
-| `tools/` | `panel.py` (panel/audio client), `display-relay.c`, `gen_logo.py`, `gen_*_names.py` |
+| `tools/` | `panel.py` (panel/audio client), `display-relay.c`, `gen_lunai_branding.py`, `gen_*_names.py` |
 | `fw/` | Firmware analysis (`isa_census.py`) |
 | `scripts/` | Build, deploy, boot, test, and symbolication scripts (`device.sh` defines `IDROID_TARGET`) |
 | `tests/` | `tests/guest/` (arm64e iOS self-checking tests), `tests/abi/` (programs run on both XNU and ikernel, whose records must agree) and `tests/host/` (ikernel unit tests on device) |
 | `docs/` | Developer documentation (`architecture.md`, `building.md`, `development.md`, `gpu/`) |
-| `site/` | Project website ([idroid.run](https://idroid.run/)) |
+| `site/` | Inherited upstream iDroid website (`idroid.run`); not a LUNAI site |
 | `spikes/` | Host capability probes (`p0probe.c`) |
 | `work/`, `build/` | Git-ignored working files (firmware, rootfs, `work/src/` reference repos) and build outputs |
 

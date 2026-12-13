@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Private class layouts, stream properties and callback signatures were
 // observed at the provider boundary on the iPhone14,7 guest.
+// The iOS 27 ModuleInfo and output-negotiation contract is cross-checked
+// against OneiOS (MIT); see docs/THIRD_PARTY_NOTICES.md. The Android bridge
+// remains this fork's own full-resolution NV12 transport.
 #include <Accelerate/Accelerate.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreMedia/CMFormatDescription.h>
@@ -13,9 +16,22 @@
 #include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
+
+#define PF_420V 0x34323076u
+#define PF_420F 0x34323066u
+#define PF_BVC8 0x62766338u /* iOS 27 sensor-raw graph's regrouped Bayer-compatible format */
+#define PF_BXC8 0x62786338u
+#define PF_BGG4 0x62676734u
+#define PF_RGG4 0x72676734u
+#define PF_GBR4 0x67627234u
+#define PF_GRB4 0x67726234u
+#define PF_BGP2 0x62677032u
+#define PF_BP16 0x62703136u
+#define PF_L008 0x4c303038u
 
 #define TORCH_DEVICE "/dev/idroid-torch"
 #define TORCH_REQUEST_MAGIC 0x52544449u /* 'IDTR' */
@@ -44,6 +60,7 @@ extern int CMDerivedObjectCreate(CFAllocatorRef, const void *, const void *,
                                  CFTypeRef *);
 extern const void *FigCaptureDeviceGetClassID(void),
     *FigCaptureStreamGetClassID(void);
+extern const void *FigCaptureSynchronizedStreamsGroupGetClassID(void);
 extern void *CMBaseObjectGetDerivedStorage(CFTypeRef);
 
 typedef int (*CopyProperty)(CFTypeRef, CFStringRef, CFAllocatorRef,
@@ -116,6 +133,28 @@ static const char *stream_device_path(enum LensKind lens) {
   case LENS_BACK_ULTRAWIDE: return "/dev/idroid-camera-ultrawide-stream";
   default: return "/dev/idroid-camera-stream";
   }
+}
+
+/* Sensor IDs come from this guest's D27/CameraSetup.plist DefaultSensorIDs,
+ * not from another iPhone model's ISP profile. */
+static uint32_t stream_sensor_id(enum LensKind lens) {
+  switch (lens) {
+  case LENS_BACK_ULTRAWIDE: return 0x0772;
+  case LENS_FRONT: return 0x0714;
+  default: return 0x0703;
+  }
+}
+
+static NSDictionary *stream_module_info(enum LensKind lens) {
+  NSNumber *sensor = @(stream_sensor_id(lens));
+  return @{
+    @"sensorID" : sensor,
+    @"ModuleLensID" : sensor,
+    @"ModuleActuatorID" : sensor,
+    @"ModuleIntegratorID" : sensor,
+    @"ModuleFocusID" : @1,
+    @"ModuleIRFilterID" : @0
+  };
 }
 
 static void log_unhandled_key(const char *op, CFStringRef k) {
@@ -359,32 +398,250 @@ static int torch_set_level(struct StreamState *state, CFTypeRef v) {
   return 0;
 }
 
+static NSDictionary *video_output_info(int width, int height) {
+  return @{
+    @"NativeWidth" : @(width),
+    @"NativeHeight" : @(height),
+    @"MaxDownscaleFactor" : @32,
+    @"MaxScaleFactor" : @1,
+    @"MinScaleFactor" : @(1.0 / 32.0),
+    @"OutputWidthAlignmentRequirement" : @16,
+    @"SupportedPixelFormats" : @[ @(PF_420V), @(PF_420F) ]
+  };
+}
+
+static NSDictionary *raw_output_info(int width, int height) {
+  return @{
+    @"NativeWidth" : @(width),
+    @"NativeHeight" : @(height),
+    @"MaxDownscaleFactor" : @32,
+    @"MaxScaleFactor" : @1,
+    @"MinScaleFactor" : @(1.0 / 32.0),
+    @"OutputWidthAlignmentRequirement" : @16,
+    // These are graph-negotiation formats only. The Android camera supplies processed NV12,
+    // not Bayer; raw outputs are passive and never receive fabricated sensor-raw frames.
+    @"SupportedPixelFormats" : @[
+      @(PF_BVC8), @(PF_BXC8), @(PF_BGG4), @(PF_RGG4),
+      @(PF_GBR4), @(PF_GRB4), @(PF_BGP2), @(PF_BP16),
+      @(PF_420F), @(PF_420V)
+    ]
+  };
+}
+
+static NSDictionary *metadata_feature_cap(int width, int height,
+                                            uint32_t pixelFormat,
+                                            BOOL postLTM) {
+  NSMutableDictionary *cap = [@{
+    @"MaxOutputDimensions" : @{ @"width" : @(width), @"height" : @(height) },
+    @"SupportedPixelFormats" : @[ @(pixelFormat) ]
+  } mutableCopy];
+  if (postLTM)
+    cap[@"PostLTMThumbnailSupported"] = @YES;
+  return cap;
+}
+
+static NSDictionary *metadata_output_info(void) {
+  NSMutableDictionary *metadata = [NSMutableDictionary dictionary];
+  metadata[@"LTMThumbnail"] = metadata_feature_cap(512, 384, PF_420F, YES);
+  metadata[@"PreLTMThumbnail"] = metadata_feature_cap(512, 384, PF_420F, NO);
+  metadata[@"PostColorProcessingThumbnail"] =
+      metadata_feature_cap(512, 384, PF_420F, NO);
+  for (NSString *key in @[
+    @"HumanFullBodiesMask", @"HumanHairMask", @"HumanSkinsMask", @"SkyMask",
+    @"FocusSegmentationMask", @"LightSourceMask", @"WeightSegmentMap"
+  ]) {
+    metadata[key] = metadata_feature_cap(512, 384, PF_L008, NO);
+  }
+  metadata[@"DetectedObjectsInfo"] = @{};
+  return metadata;
+}
+
+static NSDictionary *output_configuration(int width, int height,
+                                           uint32_t pixelFormat) {
+  return @{
+    @"Width" : @(width),
+    @"Height" : @(height),
+    @"PixelFormat" : @(pixelFormat),
+    @"BufferPoolBytesPerRowAlignmentRequirement" : @64,
+    @"BufferPoolPlaneAlignmentRequirement" : @64
+  };
+}
+
+static NSDictionary *default_metadata_configuration(void) {
+  NSMutableDictionary *metadata = [NSMutableDictionary dictionary];
+  for (NSString *key in @[
+    @"LTMThumbnailConfiguration", @"PreLTMThumbnailConfiguration",
+    @"PostColorProcessingThumbnailConfiguration"
+  ]) {
+    metadata[key] = output_configuration(512, 384, PF_420F);
+  }
+  for (NSString *key in @[
+    @"HumanFullBodiesMaskConfiguration", @"HumanHairMaskConfiguration",
+    @"HumanSkinsMaskConfiguration", @"SkyMaskConfiguration",
+    @"FocusSegmentationMaskConfiguration", @"LightSourceMaskConfiguration",
+    @"WeightSegmentMapConfiguration"
+  ]) {
+    metadata[key] = output_configuration(512, 384, PF_L008);
+  }
+  return metadata;
+}
+
+static NSDictionary *default_output_configurations(struct StreamState *state) {
+  const int w = state->width, h = state->height;
+  NSDictionary *video = output_configuration(w, h, PF_420V);
+  NSDictionary *raw = output_configuration(w, h, PF_BVC8);
+  NSDictionary *grey = output_configuration(w, h, PF_L008);
+  return @{
+    @"PrimaryScaler" : video,
+    @"SecondaryScaler" : video,
+    @"StillImage" : video,
+    @"IntermediateTap" : video,
+    @"StillImageIntermediateTap" : video,
+    @"StillImageRaw" : raw,
+    @"Raw" : raw,
+    @"StillImageQuadra" : raw,
+    @"HueMap" : grey,
+    @"FrontEndPyramidScale0" : video,
+    @"FrontEndPyramidScale1" : video,
+    @"SecureSurfaces" : video,
+    @"Depth" : video,
+    @"Metadata" : default_metadata_configuration()
+  };
+}
+
+static NSDictionary *default_output_enabled(void) {
+  return @{
+    @"PrimaryScaler" : @YES,
+    @"SecondaryScaler" : @NO,
+    @"StillImage" : @NO,
+    @"IntermediateTap" : @NO,
+    @"StillImageIntermediateTap" : @NO,
+    @"StillImageRaw" : @NO,
+    @"Raw" : @NO,
+    @"StillImageQuadra" : @NO,
+    @"HueMap" : @NO,
+    @"FrontEndPyramidScale0" : @NO,
+    @"FrontEndPyramidScale1" : @NO,
+    @"SecureSurfaces" : @NO,
+    @"Depth" : @NO,
+    @"Metadata" : @NO
+  };
+}
+
+static NSDictionary *default_output_handlers(void) {
+  NSMutableDictionary *handlers = [NSMutableDictionary dictionary];
+  for (NSString *name in @[
+    @"PrimaryScaler", @"SecondaryScaler", @"StillImage", @"IntermediateTap",
+    @"StillImageIntermediateTap", @"StillImageRaw", @"Raw", @"StillImageQuadra",
+    @"HueMap", @"FrontEndPyramidScale0", @"FrontEndPyramidScale1",
+    @"SecureSurfaces", @"Depth", @"Metadata"
+  ]) {
+    handlers[name] = @{};
+  }
+  return handlers;
+}
+
+static NSDictionary *raw_pool_requirements(struct StreamState *state) {
+  NSMutableDictionary *requirements = [NSMutableDictionary dictionary];
+  requirements[(__bridge NSString *)kCVPixelBufferPoolMinimumBufferCountKey] = @3;
+  requirements[(__bridge NSString *)kCVPixelBufferWidthKey] = @(state->width);
+  requirements[(__bridge NSString *)kCVPixelBufferHeightKey] = @(state->height);
+  requirements[(__bridge NSString *)kCVPixelBufferBytesPerRowAlignmentKey] = @64;
+  requirements[(__bridge NSString *)kCVPixelBufferPlaneAlignmentKey] = @64;
+  requirements[(__bridge NSString *)kCVPixelBufferPixelFormatTypeKey] = @(PF_BVC8);
+  requirements[(__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey] = @{};
+  return requirements;
+}
+
+static NSDictionary *merged_output_property(struct StreamState *state,
+                                              CFStringRef key) {
+  NSDictionary *defaults = nil;
+  if (CFEqual(key, CFSTR("VideoOutputConfigurations")))
+    defaults = default_output_configurations(state);
+  else if (CFEqual(key, CFSTR("VideoOutputsEnabled")))
+    defaults = default_output_enabled();
+  else
+    defaults = default_output_handlers();
+
+  NSMutableDictionary *result = [defaults mutableCopy];
+  pthread_mutex_lock(&state->lock);
+  id stored = state->properties[(NSString *)key];
+  if ([stored isKindOfClass:[NSDictionary class]])
+    [result addEntriesFromDictionary:stored];
+  pthread_mutex_unlock(&state->lock);
+
+  // Metadata feature dictionaries are read back individually after a partial update.
+  if (CFEqual(key, CFSTR("VideoOutputConfigurations"))) {
+    NSDictionary *baseMetadata = default_metadata_configuration();
+    NSDictionary *storedMetadata = result[@"Metadata"];
+    if ([storedMetadata isKindOfClass:[NSDictionary class]]) {
+      NSMutableDictionary *mergedMetadata = [baseMetadata mutableCopy];
+      [mergedMetadata addEntriesFromDictionary:storedMetadata];
+      result[@"Metadata"] = mergedMetadata;
+    }
+  }
+  return result;
+}
+
 static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
                        CFTypeRef *out) {
   (void)a;
   *out = NULL;
   struct StreamState *state = CMBaseObjectGetDerivedStorage(o);
   NSDictionary *empty = [NSDictionary dictionary];
-  NSDictionary *configuration =
-      @{@"Width" : @(state->width),
-        @"Height" : @(state->height),
-        @"PixelFormat" : @0x34323076};
+  NSDictionary *videoInfo = video_output_info(state->width, state->height);
+  NSDictionary *rawInfo = raw_output_info(state->width, state->height);
+  NSDictionary *greyInfo = @{
+    @"NativeWidth" : @(state->width),
+    @"NativeHeight" : @(state->height),
+    @"SupportedPixelFormats" : @[ @(PF_L008), @(PF_420F), @(PF_420V) ]
+  };
+  NSDictionary *metadataInfo = metadata_output_info();
   NSDictionary *values = @{
-    @"VideoOutputsColorInfo" :
-        @{@"PrimaryScaler" : empty, @"StillImage" : empty},
+    @"VideoOutputsColorInfo" : @{
+      @"PrimaryScaler" : empty, @"SecondaryScaler" : empty,
+      @"StillImage" : empty, @"IntermediateTap" : empty,
+      @"StillImageIntermediateTap" : empty, @"StillImageRaw" : empty,
+      @"Raw" : empty, @"StillImageQuadra" : empty, @"HueMap" : empty,
+      @"FrontEndPyramidScale0" : empty, @"FrontEndPyramidScale1" : empty,
+      @"SecureSurfaces" : empty, @"Depth" : empty, @"Metadata" : empty
+    },
     @"MultipleOutputSupportEnabled" : @YES,
-    @"VideoOutputConfigurations" :
-        @{@"PrimaryScaler" : configuration, @"StillImage" : configuration},
-    @"VideoOutputHandlers" : [NSDictionary dictionary],
-    @"VideoOutputsEnabled" : [NSDictionary dictionary],
     @"MinimumFrameRate" : @15,
     @"MaximumFrameRate" : @30,
-
     @"SupportedColorSpaces" : @[ @0 ],
     @"FormatIndex" : @0,
     @"PortType" : stream_port_type(state->lens),
-    @"UniqueID" : stream_unique_id(state->lens)
+    @"UniqueID" : stream_unique_id(state->lens),
+    @"ModuleInfo" : stream_module_info(state->lens),
+    @"WhiteBalanceGain" : @{
+      @"RedGain" : @4096, @"GreenGain" : @4096, @"BlueGain" : @4096
+    },
+    @"Apply3AWindowSettings" : @YES,
+    @"AEWindowParams" : empty,
+    @"AFWindowParams" : @[],
+    @"MaxZoomFactor" : state->lens == LENS_BACK ? @5.0 : @1.0,
+    // Sensor-raw negotiation used by iOS 27 Photo mode. The actual image still travels
+    // through StillImage as full-resolution processed YUV; no fake Bayer pixels are sent.
+    @"SensorRawOutputBufferPoolRequirements" : empty,
+    @"ActiveNondisruptiveSwitchingFormatsSensorRawOutputBufferPoolRequirements" : empty,
+    @"SensorRawOutputBufferPools" : empty,
+    @"SensorRawOutputRetainedBufferCount" : @0,
+    @"SensorRawOutputRetainedBufferCounts" : empty,
+    @"MaximumFrameRateForSensorRawOutputBufferPoolRequirements" : @30,
+    @"SceneClassifierVersion" : @0,
+    @"HasAutoFocusPositionSensor" : @NO,
+    @"DeferAdditionOfAttachments" : @NO,
+    @"LTMThumbnailMetadataEnabled" : @NO,
+    @"DeliverLTMThumbnailMetadataOnStreamingOutputs" : @NO
   };
+
+  if (CFEqual(k, CFSTR("VideoOutputConfigurations")) ||
+      CFEqual(k, CFSTR("VideoOutputsEnabled")) ||
+      CFEqual(k, CFSTR("VideoOutputHandlers"))) {
+    *out = CFRetain((CFTypeRef)merged_output_property(state, k));
+    return 0;
+  }
   if (CFEqual(k, CFSTR("TorchLevel"))) {
     if (!torch_host_has_flash(state)) return -12784;
     pthread_mutex_lock(&state->lock);
@@ -394,13 +651,43 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
     *out = CFRetain((CFTypeRef) @(level));
     return 0;
   }
-  if (CFEqual(k, CFSTR("VideoZoomFactor"))) {
+  if (CFEqual(k, CFSTR("VideoZoomFactor")) || CFEqual(k, CFSTR("ZoomFactor"))) {
     pthread_mutex_lock(&state->lock);
     float zoom = state->zoom > 0.0f ? state->zoom : 1.0f;
     pthread_mutex_unlock(&state->lock);
     *out = CFRetain((CFTypeRef) @(zoom));
     return 0;
   }
+  if (CFEqual(k, CFSTR("SensorRawOutputBufferPoolRequirements"))) {
+    *out = CFRetain((CFTypeRef)raw_pool_requirements(state));
+    return 0;
+  }
+  if (CFEqual(k, CFSTR("ActiveNondisruptiveSwitchingFormatsSensorRawOutputBufferPoolRequirements"))) {
+    NSDictionary *requirements = raw_pool_requirements(state);
+    *out = CFRetain((CFTypeRef)@[requirements]);
+    return 0;
+  }
+  if (CFEqual(k, CFSTR("SensorRawOutputBufferPool"))) {
+    pthread_mutex_lock(&state->lock);
+    id pool = [state->properties[(NSString *)k] retain];
+    pthread_mutex_unlock(&state->lock);
+    if (!pool) return -12784;
+    *out = (CFTypeRef)pool;
+    return 0;
+  }
+  if (CFEqual(k, CFSTR("SensorRawOutputRetainedBufferCount")) ||
+      CFEqual(k, CFSTR("MaximumFrameRateForSensorRawOutputBufferPoolRequirements"))) {
+    pthread_mutex_lock(&state->lock);
+    id stored = [state->properties[(NSString *)k] retain];
+    pthread_mutex_unlock(&state->lock);
+    if (stored) {
+      *out = (CFTypeRef)stored;
+    } else {
+      *out = CFRetain((CFTypeRef)(CFEqual(k, CFSTR("SensorRawOutputRetainedBufferCount")) ? @0 : @30));
+    }
+    return 0;
+  }
+
   pthread_mutex_lock(&state->lock);
   id v = state->properties[(NSString *)k];
   if (v) {
@@ -414,17 +701,26 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
       props[name] = [NSDictionary dictionary];
     for (NSString *name in @[@"PixelSize", @"FocalLength", @"LensFNumber"])
       if (state->properties[name]) props[name] = empty;
+    // CMCapture writes these during graph configuration and then reads the merged
+    // dictionaries back. They must be advertised as supported, not merely implemented.
+    props[@"VideoOutputConfigurations"] = empty;
+    props[@"VideoOutputsEnabled"] = empty;
+    props[@"VideoOutputHandlers"] = empty;
     pthread_mutex_unlock(&state->lock);
     if (torch_host_has_flash(state))
-      props[@"TorchLevel"] = [NSDictionary dictionary];
-    if (state->lens == LENS_BACK)
-      props[@"VideoZoomFactor"] = [NSDictionary dictionary];
-    props[@"StillImageCaptureNow"] = [NSDictionary dictionary];
-    props[@"SupportedFormatsArray"] = [NSDictionary dictionary];
+      props[@"TorchLevel"] = empty;
+    if (state->lens != LENS_FRONT) {
+      props[@"VideoZoomFactor"] = empty;
+      props[@"ZoomFactor"] = empty;
+    }
+    props[@"StillImageCaptureNow"] = empty;
+    props[@"SupportedFormatsArray"] = empty;
+    props[@"SensorRawOutputBufferPool"] = empty;
     *out = CFRetain((CFTypeRef)props);
     return 0;
   }
   pthread_mutex_unlock(&state->lock);
+
   v = values[(NSString *)k];
   if (v) {
     *out = CFRetain((CFTypeRef)v);
@@ -432,21 +728,41 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
   }
   if (CFEqual(k, CFSTR("SupportedFormatsArray"))) {
     CMFormatDescriptionRef fmt = NULL;
-    CMVideoFormatDescriptionCreate(NULL, 0x34323076, state->width, state->height, NULL, &fmt);
-    NSDictionary *output = @{
-      @"NativeWidth" : @(state->width),
-      @"NativeHeight" : @(state->height),
-      @"SupportedPixelFormats" : @[ @0x34323076, @0x34323066 ]
+    CMVideoFormatDescriptionCreate(NULL, PF_420V, state->width, state->height, NULL, &fmt);
+    NSDictionary *outputs = @{
+      @"PrimaryScaler" : videoInfo,
+      @"SecondaryScaler" : videoInfo,
+      @"StillImage" : videoInfo,
+      @"IntermediateTap" : videoInfo,
+      @"StillImageIntermediateTap" : videoInfo,
+      @"StillImageRaw" : rawInfo,
+      @"Raw" : rawInfo,
+      @"StillImageQuadra" : rawInfo,
+      @"HueMap" : greyInfo,
+      @"FrontEndPyramidScale0" : videoInfo,
+      @"FrontEndPyramidScale1" : videoInfo,
+      @"SecureSurfaces" : videoInfo,
+      @"Depth" : videoInfo,
+      @"Metadata" : metadataInfo
     };
     if (fmt) {
       *out = CFRetain((CFTypeRef) @[ @{
-        @"SupportedOutputs" :
-            @{@"PrimaryScaler" : output, @"StillImage" : output},
+        @"SupportedOutputs" : outputs,
         @"SensorWidth" : @(state->width),
         @"SensorHeight" : @(state->height),
         @"FormatDescription" : (id)fmt,
         @"VideoMaxFrameRate" : @30,
-        @"VideoMinFrameRate" : @15
+        @"VideoMinFrameRate" : @15,
+        @"VideoIsBinned" : @NO,
+        @"SIFREnabled" : @NO,
+        @"OptimizedForMidFrameSynchronization" : @NO,
+        @"SensorSigningEnabled" : @NO,
+        @"SensorRawPixelFormat" : @(PF_BVC8),
+        @"VideoBinningFactorHorizontal" : @1,
+        @"VideoBinningFactorVertical" : @1,
+        @"VideoRawBitDepth" : @10,
+        @"VideoMaxWidth" : @(state->width),
+        @"VideoMaxHeight" : @(state->height)
       } ]);
       CFRelease(fmt);
     }
@@ -486,11 +802,23 @@ static int set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
       if (state->lens == LENS_BACK && state->control)
         (void)send_zoom_cmd(state->control - 1, zoom);
       pthread_mutex_unlock(&state->lock);
+      fprintf(stderr, "camera-provider zoom lens=%d key=%s value=%.4f\n",
+              state->lens, CFEqual(k, CFSTR("ZoomFactor")) ? "ZoomFactor" : "VideoZoomFactor",
+              zoom);
     }
   } else if (!CFEqual(k, CFSTR("VideoOutputsEnabled")) &&
              !CFEqual(k, CFSTR("VideoOutputHandlers")) &&
              !CFEqual(k, CFSTR("VideoOutputConfigurations")) &&
-             !CFEqual(k, CFSTR("VideoOutputsColorInfo"))) {
+             !CFEqual(k, CFSTR("VideoOutputsColorInfo")) &&
+             !CFEqual(k, CFSTR("Apply3AWindowSettings")) &&
+             !CFEqual(k, CFSTR("AEWindowParams")) &&
+             !CFEqual(k, CFSTR("AFWindowParams")) &&
+             !CFEqual(k, CFSTR("SensorRawOutputBufferPool")) &&
+             !CFEqual(k, CFSTR("SensorRawOutputBufferPools")) &&
+             !CFEqual(k, CFSTR("SensorRawOutputRetainedBufferCount")) &&
+             !CFEqual(k, CFSTR("SensorRawOutputRetainedBufferCounts")) &&
+             !CFEqual(k, CFSTR("MaximumFrameRateForSensorRawOutputBufferPoolRequirements")) &&
+             !CFEqual(k, CFSTR("SceneClassifierVersion"))) {
     log_unhandled_key("set", k);
   }
   id old = nil;
@@ -692,14 +1020,24 @@ static int start_stream(CFTypeRef stream) {
     pthread_mutex_unlock(&state->lock);
     return 0;
   }
-  NSDictionary *props = state->properties;
+  NSDictionary *props = state->properties ?: @{};
+  NSMutableDictionary *enabled = [default_output_enabled() mutableCopy];
+  NSMutableDictionary *configs = [default_output_configurations(state) mutableCopy];
+  NSMutableDictionary *handlers = [default_output_handlers() mutableCopy];
+  if ([props[@"VideoOutputsEnabled"] isKindOfClass:[NSDictionary class]])
+    [enabled addEntriesFromDictionary:props[@"VideoOutputsEnabled"]];
+  if ([props[@"VideoOutputConfigurations"] isKindOfClass:[NSDictionary class]])
+    [configs addEntriesFromDictionary:props[@"VideoOutputConfigurations"]];
+  if ([props[@"VideoOutputHandlers"] isKindOfClass:[NSDictionary class]])
+    [handlers addEntriesFromDictionary:props[@"VideoOutputHandlers"]];
   NSMutableArray *outputs = [NSMutableArray array];
   BOOL hasStillOutput = NO;
-  for (NSString *name in @[ @"PrimaryScaler", @"StillImage" ]) {
-    if (![props[@"VideoOutputsEnabled"][name] boolValue])
+  for (NSString *name in @[ @"PrimaryScaler", @"SecondaryScaler",
+                            @"IntermediateTap", @"StillImage" ]) {
+    if (![enabled[name] boolValue])
       continue;
-    id block = props[@"VideoOutputHandlers"][name][@"PixelBufferHandler"];
-    id pool = props[@"VideoOutputConfigurations"][name][@"BufferPool"];
+    id block = handlers[name][@"PixelBufferHandler"];
+    id pool = configs[name][@"BufferPool"];
     if (!block || block == [NSNull null] || !pool) {
       pthread_mutex_unlock(&state->lock);
       return -12780;
@@ -776,6 +1114,7 @@ static int stop(CFTypeRef o) {
   (void)o;
   return 0;
 }
+
 struct StreamMethods {
   uintptr_t version;
   int (*start)(CFTypeRef);
@@ -784,7 +1123,6 @@ struct StreamMethods {
 };
 static const struct StreamMethods stream_methods = {
     1, start_stream, stop_stream, {0}};
-static const uintptr_t device_methods[24] = {1};
 static const struct Base stream_base = {.version = 1,
                                         .storage = sizeof(struct StreamState),
                                         .copy = stream_copy,
@@ -792,35 +1130,205 @@ static const struct Base stream_base = {.version = 1,
                                         .set = set,
                                         .invalidate = stop_stream};
 static const struct Table stream_table = {NULL, &stream_base, &stream_methods};
+
+/*
+ * CMCapture expects SupportedSynchronizedStreamsGroups to contain real
+ * OpaqueFigCaptureSynchronizedStreamsGroup objects. A list of port names or
+ * dictionaries is not sufficient: BWFigCaptureSynchronizedStreamsGroup wraps
+ * each object and reads SupportedStreams + SynchronizationMaster from its
+ * CoreMedia base-object vtable.
+ */
+struct SyncGroupState {
+  pthread_mutex_t lock;
+  bool lockInit;
+  CFArrayRef streams;
+  CFArrayRef activeStreams;
+  CFTypeRef synchronizationMaster;
+  CFDictionaryRef supported;
+  CFMutableDictionaryRef properties;
+};
+
+static int sync_group_invalidate(CFTypeRef o) {
+  (void)o;
+  return 0;
+}
+
+static void sync_group_dispose(CFTypeRef o) {
+  struct SyncGroupState *state = CMBaseObjectGetDerivedStorage(o);
+  if (state->streams) CFRelease(state->streams);
+  if (state->activeStreams) CFRelease(state->activeStreams);
+  if (state->synchronizationMaster) CFRelease(state->synchronizationMaster);
+  if (state->supported) CFRelease(state->supported);
+  if (state->properties) CFRelease(state->properties);
+  if (state->lockInit) {
+    pthread_mutex_destroy(&state->lock);
+    state->lockInit = false;
+  }
+}
+
+static int sync_group_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
+                           CFTypeRef *out) {
+  (void)a;
+  *out = NULL;
+  struct SyncGroupState *state = CMBaseObjectGetDerivedStorage(o);
+  if (CFEqual(k, CFSTR("SupportedPropertiesDictionary"))) {
+    *out = CFRetain(state->supported);
+    return 0;
+  }
+
+  pthread_mutex_lock(&state->lock);
+  CFTypeRef stored = state->properties ? CFDictionaryGetValue(state->properties, k) : NULL;
+  if (stored) {
+    *out = CFRetain(stored);
+  } else if (CFEqual(k, CFSTR("SupportedStreams"))) {
+    *out = CFRetain(state->streams);
+  } else if (CFEqual(k, CFSTR("SynchronizationMaster"))) {
+    *out = CFRetain(state->synchronizationMaster);
+  } else if (CFEqual(k, CFSTR("ActiveStreams"))) {
+    *out = CFRetain(state->activeStreams);
+  } else if (CFEqual(k, CFSTR("MasterConfiguration"))) {
+    *out = CFRetain((CFTypeRef)[NSDictionary dictionary]);
+  }
+  pthread_mutex_unlock(&state->lock);
+  return *out ? 0 : -12784;
+}
+
+static int sync_group_set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
+  struct SyncGroupState *state = CMBaseObjectGetDerivedStorage(o);
+  if (!CFEqual(k, CFSTR("ActiveStreams")) &&
+      !CFEqual(k, CFSTR("MasterConfiguration")))
+    return -12787;
+  pthread_mutex_lock(&state->lock);
+  if (v) {
+    if (!state->properties)
+      state->properties = CFDictionaryCreateMutable(
+          NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFDictionarySetValue(state->properties, k, v);
+  } else if (state->properties) {
+    CFDictionaryRemoveValue(state->properties, k);
+  }
+  pthread_mutex_unlock(&state->lock);
+  return 0;
+}
+
+static const uintptr_t sync_group_methods[24] = {1};
+static const struct Base sync_group_base = {
+    .version = 1,
+    .storage = sizeof(struct SyncGroupState),
+    .copy = sync_group_copy,
+    .set = sync_group_set,
+    .invalidate = sync_group_invalidate,
+    .finalize = sync_group_dispose,
+};
+static const struct Table sync_group_table = {
+    NULL, &sync_group_base, sync_group_methods};
+
+static CFTypeRef sync_group_create(CFAllocatorRef alloc, CFArrayRef streams,
+                                   CFTypeRef master, int *result) {
+  CFTypeRef group = NULL;
+  int err = CMDerivedObjectCreate(
+      alloc, &sync_group_table, FigCaptureSynchronizedStreamsGroupGetClassID(),
+      &group);
+  if (err || !group) {
+    if (group) CFRelease(group);
+    if (result) *result = err ? err : -12780;
+    return NULL;
+  }
+
+  struct SyncGroupState *state = CMBaseObjectGetDerivedStorage(group);
+  memset(state, 0, sizeof(*state));
+  pthread_mutex_init(&state->lock, NULL);
+  state->lockInit = true;
+  state->streams = CFRetain(streams);
+  state->activeStreams = CFRetain(streams);
+  state->synchronizationMaster = CFRetain(master);
+  state->supported = CFRetain((CFTypeRef) @{
+    @"SupportedStreams" : [NSDictionary dictionary],
+    @"SynchronizationMaster" : [NSDictionary dictionary],
+    @"ActiveStreams" : [NSDictionary dictionary],
+    @"MasterConfiguration" : [NSDictionary dictionary],
+  });
+  state->properties = CFDictionaryCreateMutable(
+      NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+  if (result) *result = 0;
+  return group;
+}
+
+static NSDictionary *focal_length_characterization(struct StreamState *stream) {
+  NSNumber *sensor = @(stream_sensor_id(stream->lens));
+  NSNumber *focal = stream->properties[@"FocalLength"];
+  if (![focal isKindOfClass:[NSNumber class]]) {
+    switch (stream->lens) {
+    case LENS_BACK_ULTRAWIDE: focal = @1.74; break;
+    case LENS_FRONT: focal = @3.21; break;
+    default: focal = @5.40; break;
+    }
+  }
+  NSDictionary *coefficient = @{
+    @"LensID" : sensor,
+    @"LensCoefficient" : @[focal, @0.0]
+  };
+  return @{
+    @"ModuleIDSchemeVersion" : @1,
+    @"ModuleLensID" : sensor,
+    @"ModuleActuatorID" : sensor,
+    @"ModuleIntegratorID" : sensor,
+    @"GravityFactor" : @1.0,
+    @"LensCoefficients" : @[coefficient]
+  };
+}
+
+struct DeviceState {
+  CFArrayRef streams;
+  CFArrayRef synchronizedGroups;
+  CFDictionaryRef supported;
+};
+
 static int device_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
                        CFTypeRef *out) {
   (void)a;
   *out = NULL;
-  if (CFEqual(k, CFSTR("SupportedPropertiesDictionary")))
-    *out = CFRetain((CFTypeRef) @{
-      @"StreamArray" : [NSDictionary dictionary],
-      @"Clock" : [NSDictionary dictionary]
-    });
-  else if (CFEqual(k, CFSTR("Clock")))
+  struct DeviceState *state = CMBaseObjectGetDerivedStorage(o);
+  if (CFEqual(k, CFSTR("SupportedPropertiesDictionary"))) {
+    *out = CFRetain(state->supported);
+  } else if (CFEqual(k, CFSTR("Clock"))) {
     *out = CFRetain(CMClockGetHostTimeClock());
-  else if (CFEqual(k, CFSTR("StreamArray")))
-    *out = CFRetain(*(CFArrayRef *)CMBaseObjectGetDerivedStorage(o));
+  } else if (CFEqual(k, CFSTR("StreamArray"))) {
+    *out = CFRetain(state->streams);
+  } else if (CFEqual(k, CFSTR("SupportedSynchronizedStreamsGroups"))) {
+    *out = CFRetain(state->synchronizedGroups);
+  } else if (CFEqual(k, CFSTR("FocalLengthCharacterization"))) {
+    NSMutableArray *all = [NSMutableArray array];
+    for (CFIndex i = 0; i < CFArrayGetCount(state->streams); ++i) {
+      CFTypeRef stream = CFArrayGetValueAtIndex(state->streams, i);
+      struct StreamState *details = CMBaseObjectGetDerivedStorage(stream);
+      [all addObject:focal_length_characterization(details)];
+    }
+    *out = CFRetain((CFTypeRef)all);
+  }
   return *out ? 0 : -12784;
 }
-static void dispose(CFTypeRef dev) {
-  CFArrayRef arr = *(CFArrayRef *)CMBaseObjectGetDerivedStorage(dev);
-  if (arr)
-    CFRelease(arr);
+
+static void device_dispose(CFTypeRef dev) {
+  struct DeviceState *state = CMBaseObjectGetDerivedStorage(dev);
+  if (state->streams) CFRelease(state->streams);
+  if (state->synchronizedGroups) CFRelease(state->synchronizedGroups);
+  if (state->supported) CFRelease(state->supported);
 }
-static const struct Base dev_base = {.version = 1,
-                                     .storage = sizeof(CFArrayRef),
-                                     .copy = device_copy,
-                                     .invalidate = stop,
-                                     .finalize = dispose};
+static const uintptr_t device_methods[24] = {1};
+static const struct Base dev_base = {
+    .version = 1,
+    .storage = sizeof(struct DeviceState),
+    .copy = device_copy,
+    .invalidate = stop,
+    .finalize = device_dispose,
+};
 static const struct Table dev_table = {NULL, &dev_base, device_methods};
+
 int ISPCaptureDeviceCreate(CFAllocatorRef alloc, CFTypeRef deviceID,
                            CFTypeRef *out) {
   (void)deviceID;
+  *out = NULL;
   NSDictionary *profile = [NSDictionary dictionaryWithContentsOfFile:
       @"/System/Library/PrivateFrameworks/CMCapture.framework/D27/AVCaptureSession.plist"];
   NSMutableArray *streams = [NSMutableArray array];
@@ -842,8 +1350,14 @@ int ISPCaptureDeviceCreate(CFAllocatorRef alloc, CFTypeRef deviceID,
     if (!format) continue;
     CFTypeRef stream = NULL;
     int err = CMDerivedObjectCreate(alloc, &stream_table, FigCaptureStreamGetClassID(), &stream);
-    if (err) return err;
+    if (err || !stream) {
+      fprintf(stderr, "camera-provider: cannot create %s stream (%d)\n",
+              [name UTF8String], err);
+      if (stream) CFRelease(stream);
+      continue;
+    }
     struct StreamState *state = CMBaseObjectGetDerivedStorage(stream);
+    memset(state, 0, sizeof(*state));
     pthread_mutex_init(&state->lock, NULL);
     pthread_cond_init(&state->done, NULL);
     state->lockInit = true;
@@ -852,13 +1366,75 @@ int ISPCaptureDeviceCreate(CFAllocatorRef alloc, CFTypeRef deviceID,
     state->lens = lens;
     state->zoom = 1.0f;
     state->properties = [device[@"iDroidLensProperties"] mutableCopy];
+    fprintf(stderr, "camera-provider stream name=%s port=%s sensor=0x%04x size=%dx%d\n",
+            [name UTF8String], [stream_port_type(lens) UTF8String],
+            stream_sensor_id(lens), state->width, state->height);
     [streams addObject:(id)stream];
     CFRelease(stream);
   }
   if (!streams.count) return -12780;
+
+  CFTypeRef wideStream = NULL;
+  CFTypeRef ultraWideStream = NULL;
+  for (id object in streams) {
+    struct StreamState *state = CMBaseObjectGetDerivedStorage((CFTypeRef)object);
+    if (state->lens == LENS_BACK) wideStream = (CFTypeRef)object;
+    if (state->lens == LENS_BACK_ULTRAWIDE) ultraWideStream = (CFTypeRef)object;
+  }
+
+  CFMutableArrayRef groups = CFArrayCreateMutable(
+      alloc, 0, &kCFTypeArrayCallBacks);
+  if (!groups) return -12780;
+  if (wideStream && ultraWideStream) {
+    const void *members[2] = {wideStream, ultraWideStream};
+    CFArrayRef memberStreams = CFArrayCreate(
+        alloc, members, 2, &kCFTypeArrayCallBacks);
+    if (!memberStreams) {
+      fprintf(stderr, "camera-provider: cannot allocate rear sync-group members\n");
+    } else {
+      int groupErr = 0;
+      CFTypeRef group = sync_group_create(alloc, memberStreams, wideStream, &groupErr);
+      CFRelease(memberStreams);
+      if (group) {
+        CFArrayAppendValue(groups, group);
+        CFRelease(group);
+        fprintf(stderr, "camera-provider: published synchronized rear group (Back + BackSuperWide)\n");
+      } else {
+        fprintf(stderr, "camera-provider: cannot create rear sync group (%d)\n", groupErr);
+      }
+    }
+  } else {
+    fprintf(stderr, "camera-provider: rear sync group skipped (wide=%d ultraWide=%d)\n",
+            wideStream != NULL, ultraWideStream != NULL);
+  }
+
+  CFArrayRef streamArray = CFArrayCreateCopy(alloc, (CFArrayRef)streams);
+  CFArrayRef groupArray = CFArrayCreateCopy(alloc, groups);
+  CFRelease(groups);
+  if (!streamArray || !groupArray) {
+    if (streamArray) CFRelease(streamArray);
+    if (groupArray) CFRelease(groupArray);
+    return -12780;
+  }
+
   int err = CMDerivedObjectCreate(alloc, &dev_table, FigCaptureDeviceGetClassID(), out);
-  if (!err)
-    *(CFArrayRef *)CMBaseObjectGetDerivedStorage(*out) = CFArrayCreateCopy(alloc, (CFArrayRef)streams);
-  fprintf(stderr, "camera-provider create %d\n", err);
-  return err;
+  if (err || !*out) {
+    if (streamArray) CFRelease(streamArray);
+    if (groupArray) CFRelease(groupArray);
+    return err ? err : -12780;
+  }
+  struct DeviceState *deviceState = CMBaseObjectGetDerivedStorage(*out);
+  memset(deviceState, 0, sizeof(*deviceState));
+  deviceState->streams = streamArray;
+  deviceState->synchronizedGroups = groupArray;
+  deviceState->supported = CFRetain((CFTypeRef) @{
+    @"StreamArray" : [NSDictionary dictionary],
+    @"Clock" : [NSDictionary dictionary],
+    @"SupportedSynchronizedStreamsGroups" : [NSDictionary dictionary],
+    @"FocalLengthCharacterization" : [NSDictionary dictionary],
+  });
+
+  fprintf(stderr, "camera-provider create %d (%ld streams, %ld sync groups)\n",
+          err, (long)CFArrayGetCount(streamArray), (long)CFArrayGetCount(groupArray));
+  return 0;
 }

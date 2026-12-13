@@ -121,6 +121,7 @@ final class CameraLink implements Closeable {
     private String openCameraId;
     private CameraCaptureSession session;
     private boolean sessionPinnedTele;
+    private String lastLoggedActivePhysicalId;
 
     CameraLink(Activity activity) throws IOException {
         this.activity = activity;
@@ -181,6 +182,7 @@ final class CameraLink implements Closeable {
             int mode = in.read();
             LensRole role = roleForMode(mode);
             if (role == null) return;
+            Log.i("iDroidCamera", "Guest opened stream mode=" + mode + " role=" + role);
             socket.setSoTimeout(0);
             client = new Client(socket, role);
 
@@ -222,8 +224,10 @@ final class CameraLink implements Closeable {
                 } else if (cmd == CMD_ZOOM) {
                     readFully(in, zoomBuf);
                     float z = ByteBuffer.wrap(zoomBuf).order(ByteOrder.LITTLE_ENDIAN).getFloat();
-                    if (!Float.isNaN(z) && !Float.isInfinite(z) && z > 0.0f)
+                    if (!Float.isNaN(z) && !Float.isInfinite(z) && z > 0.0f) {
+                        Log.i("iDroidCamera", "Guest zoom request role=" + role + " value=" + z);
                         handler.post(() -> setZoom(active, z));
+                    }
                 }
             }
         } catch (IOException e) {
@@ -424,9 +428,9 @@ final class CameraLink implements Closeable {
             LensMatch match = findMatch(activity, manager, trigger.role);
             if (match == null) { disconnect(trigger.socket); return; }
             trigger.match = match;
-            prepareClientReaders(trigger);
 
             if (match.openId.equals(openCameraId)) {
+                prepareClientReaders(trigger);
                 if (camera != null) reconfigureSession();
                 return;
             }
@@ -437,6 +441,7 @@ final class CameraLink implements Closeable {
                     disconnect(c.socket);
             }
             releaseCamera();
+            prepareClientReaders(trigger);
             openCameraDevice(match.openId);
         } catch (CameraAccessException | SecurityException | IOException e) {
             Log.w("iDroidCamera", "Cannot open requested camera", e);
@@ -479,14 +484,24 @@ final class CameraLink implements Closeable {
                 reconfigureSession();
             }
             @Override public void onDisconnected(CameraDevice device) {
-                if (camera == device) releaseCamera();
+                boolean currentDevice = camera == device;
+                if (currentDevice) releaseCamera();
                 else device.close();
-                for (Client c : activeClientsSnapshot()) disconnect(c.socket);
+                if (currentDevice || id.equals(openCameraId)) {
+                    for (Client c : activeClientsSnapshot()) {
+                        if (c.match != null && id.equals(c.match.openId)) disconnect(c.socket);
+                    }
+                }
             }
             @Override public void onError(CameraDevice device, int error) {
-                if (camera == device) releaseCamera();
+                boolean currentDevice = camera == device;
+                if (currentDevice) releaseCamera();
                 else device.close();
-                for (Client c : activeClientsSnapshot()) disconnect(c.socket);
+                if (currentDevice || id.equals(openCameraId)) {
+                    for (Client c : activeClientsSnapshot()) {
+                        if (c.match != null && id.equals(c.match.openId)) disconnect(c.socket);
+                    }
+                }
             }
         }, handler);
     }
@@ -618,14 +633,32 @@ final class CameraLink implements Closeable {
                         : primary.zoom;
                 float clamped = Math.max(range.getLower(), Math.min(range.getUpper(), wanted));
                 builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, clamped);
+                Log.i("iDroidCamera", "Applying Camera2 zoom requested=" + primary.zoom +
+                        " ratio=" + clamped + " physicalId=" +
+                        (sessionPinnedTele ? primary.match.telePhysicalId : primary.match.physicalId));
             }
         }
-        session.setRepeatingRequest(builder.build(), null, handler);
+        session.setRepeatingRequest(builder.build(), new CameraCaptureSession.CaptureCallback() {
+            @Override public void onCaptureCompleted(CameraCaptureSession captureSession,
+                                                     CaptureRequest request,
+                                                     TotalCaptureResult result) {
+                String activeId = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
+                String label = activeId == null ? "<logical/default>" : activeId;
+                if (!label.equals(lastLoggedActivePhysicalId)) {
+                    lastLoggedActivePhysicalId = label;
+                    Log.i("iDroidCamera", "Camera2 active physical camera=" + label +
+                            " role=" + primary.role);
+                }
+            }
+        }, handler);
     }
 
     private void setZoom(Client client, float zoom) {
         if (!isLive(client) || client.role != LensRole.BACK || client.match == null) return;
         client.zoom = zoom;
+        Log.i("iDroidCamera", "setZoom=" + zoom + " telePhysicalId=" +
+                client.match.telePhysicalId + " teleRatio=" + client.match.teleRatio +
+                " openId=" + client.match.openId + " activePhysicalId=" + client.match.physicalId);
         if (camera == null || session == null) return;
         List<Client> active = activeClientsSnapshot();
         if (active.size() != 1 || active.get(0) != client) return;
@@ -839,6 +872,7 @@ final class CameraLink implements Closeable {
         if (camera != null) { camera.close(); camera = null; }
         openCameraId = null;
         sessionPinnedTele = false;
+        lastLoggedActivePhysicalId = null;
         synchronized (this) {
             for (Client c : new Client[]{backClient, uwClient, frontClient}) {
                 if (c != null) {

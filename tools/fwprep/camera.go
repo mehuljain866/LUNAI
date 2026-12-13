@@ -113,6 +113,7 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens) ([]byte
 	var active []any
 	configured := 0
 	var backFormats map[string]any
+	var backPresets map[string]any
 	for _, entry := range devices {
 		device, _ := entry.(map[string]any)
 		name, _ := device["uniqueName"].(string)
@@ -124,13 +125,45 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens) ([]byte
 		if len(tmpl) == 0 {
 			return nil, fmt.Errorf("%s has no D27 session presets", name)
 		}
-		format := fmt.Sprintf("%dx%d", lens.Width, lens.Height)
-		video := format
-		formats := map[string]any{"Common": map[string]any{}, format: map[string]any{
-			"Width": lens.Width, "Height": lens.Height, "CaptureStreamFormat": format, "MaxFrameRateOverride": 30}}
-		if lens.Width >= 1280 && lens.Height >= 720 {
-			video = "720p30"
-			formats[video] = map[string]any{"Width": 1280, "Height": 720, "CaptureStreamFormat": format, "MaxFrameRateOverride": 30}
+		// Keep the D27 format capabilities, variants, and feature flags intact. Only
+		// rewrite dimensions and stream mapping so the software provider's one Photo
+		// stream describes the actual Android sensor and full-resolution StillImage.
+		multi, _ := device["MultiStream"].(map[string]any)
+		originalFormats, _ := multi["AVCaptureDeviceFormats"].(map[string]any)
+		if len(originalFormats) == 0 {
+			return nil, fmt.Errorf("%s has no D27 device formats", name)
+		}
+		formatSpecs := []struct {
+			name          string
+			width, height int
+		}{
+			{"Common", 0, 0},
+			{"12MP", lens.Width, lens.Height},
+			{"1080p30", 1920, 1080},
+			{"720p30", 1280, 720},
+		}
+		formats := make(map[string]any, len(formatSpecs))
+		for _, spec := range formatSpecs {
+			original, exists := originalFormats[spec.name]
+			if !exists {
+				return nil, fmt.Errorf("%s is missing shared D27 format %q", name, spec.name)
+			}
+			metadata, ok := original.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("%s format %q is not a dictionary", name, spec.name)
+			}
+			format := make(map[string]any, len(metadata)+5)
+			for key, value := range metadata {
+				format[key] = value
+			}
+			if spec.name != "Common" {
+				format["Width"] = spec.width
+				format["Height"] = spec.height
+				format["CaptureStreamFormat"] = "Photo"
+				format["MaxFrameRateOverride"] = 30
+				format["MultiCamSupported"] = true
+			}
+			formats[spec.name] = format
 		}
 		presets := make(map[string]any, len(tmpl))
 		for p := range tmpl {
@@ -138,15 +171,28 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens) ([]byte
 				presets[p] = map[string]any{}
 				continue
 			}
-			f := video
-			if strings.Contains(p, "Photo") {
-				f = format
+			f := "720p30"
+			switch {
+			case strings.Contains(p, "Photo"):
+				f = "12MP"
+			case strings.Contains(p, "1920x1080"), strings.Contains(p, "3840x2160"), strings.Contains(p, "High"):
+				f = "1080p30"
 			}
 			presets[p] = map[string]any{"DeviceFormat": f, "MinFrameRate": 15, "MaxFrameRate": 30}
 		}
 		device["stillImageNoiseReductionAndFusionScheme"] = 0
-		device["MultiStream"] = map[string]any{"AVCaptureSessionPresets": presets, "AVCaptureDeviceFormats": formats,
-			"FigCaptureStreamFormats": map[string]any{format: map[string]any{"SensorWidth": lens.Width, "SensorHeight": lens.Height, "MaxFrameRate": 30}}}
+		// Preserve root-level D27 metadata such as DepthDataFormats and any other
+		// format companions while replacing the parts owned by the Android provider.
+		newMulti := make(map[string]any, len(multi)+2)
+		for key, value := range multi {
+			newMulti[key] = value
+		}
+		newMulti["AVCaptureSessionPresets"] = presets
+		newMulti["AVCaptureDeviceFormats"] = formats
+		newMulti["FigCaptureStreamFormats"] = map[string]any{
+			"Photo": map[string]any{"SensorWidth": lens.Width, "SensorHeight": lens.Height, "MaxFrameRate": 30},
+		}
+		device["MultiStream"] = newMulti
 		if lens.HasAutoFocus != nil {
 			device["hasAutoFocus"] = *lens.HasAutoFocus
 			if !*lens.HasAutoFocus {
@@ -162,6 +208,7 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens) ([]byte
 		device["iDroidLensProperties"] = props
 		if name == "Back Camera" {
 			backFormats = formats
+			backPresets = presets
 		}
 		active = append(active, device)
 		configured++
@@ -169,15 +216,48 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens) ([]byte
 	if configured == 0 || configured != len(lenses) {
 		return nil, fmt.Errorf("no matching D27 profile for the available lenses")
 	}
-	// Expose Back Dual Wide Camera when both Back Camera and Back Ultra Wide Camera exist.
+	// The virtual D27 dual-wide format is metadata for a pair of physical streams.
+	// Keep the device's original format capabilities/depth formats rather than replacing
+	// them with empty dictionaries: CMCapture uses this information when it resolves the
+	// virtual device's default active format.
 	if back, hasBack := lenses["Back Camera"]; hasBack {
 		if uw, hasUW := lenses["Back Ultra Wide Camera"]; hasUW {
 			if dual, ok := byName["Back Dual Wide Camera"]; ok {
-				dualFormats := map[string]any{}
-				for k := range backFormats {
-					dualFormats[k] = map[string]any{}
+				multi, _ := dual["MultiStream"].(map[string]any)
+				if multi == nil {
+					return nil, fmt.Errorf("Back Dual Wide Camera has no D27 MultiStream metadata")
 				}
-				dual["MultiStream"] = map[string]any{"AVCaptureDeviceFormats": dualFormats}
+				originalFormats, _ := multi["AVCaptureDeviceFormats"].(map[string]any)
+				if len(originalFormats) == 0 {
+					return nil, fmt.Errorf("Back Dual Wide Camera has no D27 device formats")
+				}
+				dualFormats := make(map[string]any, len(backFormats))
+				for name := range backFormats {
+					format, exists := originalFormats[name]
+					if !exists {
+						if name == "Common" {
+							dualFormats[name] = map[string]any{}
+							continue
+						}
+						return nil, fmt.Errorf("Back Dual Wide Camera is missing shared D27 format %q", name)
+					}
+					metadata, ok := format.(map[string]any)
+					if !ok {
+						return nil, fmt.Errorf("Back Dual Wide Camera format %q is not a dictionary", name)
+					}
+					if name == "12MP" {
+						metadata["MultiCamSupported"] = true
+						metadata["WideAsStatsMasterEnabled"] = true
+						metadata["SpatialOverCaptureSupported"] = true
+					}
+					dualFormats[name] = metadata
+				}
+				// Preserve DepthDataFormats and any other D27 MultiStream metadata.
+				multi["AVCaptureDeviceFormats"] = dualFormats
+				if len(backPresets) > 0 {
+					multi["AVCaptureSessionPresets"] = backPresets
+				}
+				dual["MultiStream"] = multi
 				if cals, ok := dual["synchronizedStreamsBaseZoomFactorCalibrations"].(map[string]any); ok {
 					if m, ok := cals["PortTypeBack"].(map[string]any); ok {
 						m["referenceSensorReadoutWidth"] = back.Width

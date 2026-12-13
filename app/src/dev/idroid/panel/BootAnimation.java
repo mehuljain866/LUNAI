@@ -2,47 +2,43 @@
 
 package dev.idroid.panel;
 
+import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Paint;
+import android.graphics.drawable.Drawable;
 
-/** Geometric boot splash shown while the guest kernel initializes the display. */
+/** The LUNAI wordmark shown while the guest kernel initializes the display. */
 final class BootAnimation {
+    static final float WIDTH = 200;
+    static final float TOP = -100;
+    static final float BOTTOM = 100;
     static final float INTRO = 2.0f;
-    static final float WIDTH = 200, TOP = -100, BOTTOM = 100;
 
-    private static final int ACCENT = 0xFF38BDF8, WHITE = 0xFFF5F5F7;
-    private static final float TAU = (float) (2 * Math.PI);
+    private final Drawable logo;
 
-    private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-    BootAnimation() {
-        stroke.setStyle(Paint.Style.STROKE);
-        stroke.setStrokeCap(Paint.Cap.ROUND);
+    BootAnimation(Context context) {
+        Drawable image = context.getDrawable(R.drawable.lunai_wordmark);
+        if (image == null) {
+            throw new IllegalStateException("LUNAI splash artwork is missing");
+        }
+        logo = image.mutate();
     }
 
-    /** Draws the boot animation at `t` seconds, centered at `(cx, cy)` scaled by `unit`. */
-    void draw(Canvas c, float cx, float cy, float unit, float t) {
-        c.save();
-        c.translate(cx, cy);
-        c.scale(unit, unit);
+    void draw(Canvas canvas, float cx, float cy, float unit, float seconds) {
+        float progress = Math.max(0f, Math.min(1f, seconds / INTRO));
+        float eased = 1f - (float) Math.pow(1f - progress, 3.0);
+        float scale = 0.92f + 0.08f * eased;
+        int size = Math.round(WIDTH * unit * scale);
+        int alpha = Math.round(255f * Math.min(1f, progress * 2.4f));
 
-        float u = Math.max(0f, Math.min(1f, t / 0.6f));
-        float ease = 1f - (1f - u) * (1f - u) * (1f - u);
-        float pulse = t < INTRO ? 1f : 0.85f + 0.15f * (float) Math.cos(TAU * (t - INTRO) / 2.4f);
-        int alpha = (int) (255 * ease);
-
-        stroke.setColor(WHITE);
-        stroke.setAlpha((int) (alpha * pulse));
-        stroke.setStrokeWidth(7f);
-        c.drawCircle(0f, 0f, 56f * (0.9f + 0.1f * ease), stroke);
-
-        stroke.setColor(ACCENT);
-        stroke.setAlpha(alpha);
-        stroke.setStrokeWidth(11f);
-        float arm = 34f * ease;
-        c.drawLine(-arm, -arm, arm, arm, stroke);
-        c.drawLine(arm, -arm, -arm, arm, stroke);
-
-        c.restore();
+        canvas.save();
+        logo.setBounds(
+                Math.round(cx - size / 2f),
+                Math.round(cy - size / 2f),
+                Math.round(cx + size / 2f),
+                Math.round(cy + size / 2f));
+        logo.setAlpha(alpha);
+        logo.draw(canvas);
+        logo.setAlpha(255);
+        canvas.restore();
     }
 }

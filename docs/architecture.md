@@ -1,6 +1,6 @@
 # Architecture & Layout
 
-Technical overview of how iDroid runs unmodified iOS user space on Android, how the Android
+Technical overview of how LUNAI (based on iDroid) runs unmodified iOS user space on Android, how the Android
 app and links are structured, and where everything lives in the repository.
 
 ## Core design
@@ -206,14 +206,13 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   socket. The kernel checks the peer UID and waits up to two seconds for a valid initial report
   when the app configures the socket. IOKit reads one report per request and notifies clients
   with active registrations when the gauge changes.
-- **Boot screen & icon (`BootAnimation.java`, `tools/gen_logo.py`).** While iOS has no frame
-  yet, displays the iDroid logo (an Android robot with an apple on its belly).
-  `BootAnimation.java` animates the robot tipping its head open and the apple hopping in,
-  currently disabled (`PanelView.ANIMATE`) so 60 FPS redraws do not compete for CPU during
-  iOS boot. `tools/gen_logo.py` generates the launcher icon vectors and
-  `assets/idroid-logo.svg`.
+- **LUNAI boot screen & icon (`BootAnimation.java`, `tools/gen_lunai_branding.py`).** While iOS
+  has no frame yet, the panel displays the supplied PROJECT LUNAI wordmark on a white splash.
+  The square crescent/Android/leaf emblem and both wordmark variants are maintained as SVG
+  artwork in `assets/lunai-*.svg`; the generator writes the Android VectorDrawable resources
+  for the adaptive launcher icon, monochrome icon, system splash and in-app boot splash.
 - **IPA installer (`InstallActivity.java`, `Installer.java`, `guest/installer/`).** Sharing
-  or opening an `.ipa` with iDroid ("Install in iOS") unpacks the `.app` into an inbox in
+  or opening an `.ipa` with LUNAI ("Install in iOS") unpacks the `.app` into an inbox in
   the root; the guest daemon `dev.idroid.installd` (`guest/installer/idroid-installd.m`)
   creates its containers, moves it in, and triggers an app database rebuild so it appears on
   the last Home Screen page. Only unencrypted apps run (App Store downloads are encrypted).
@@ -303,17 +302,17 @@ and malformed names. A standalone guest does not run the system daemons.
 | `kernel/gen/` | trap and MIG routine names, generated from XNU's tables (`tools/gen_*_names.py`) |
 | `fw/` | `isa_census.py` (which instructions the firmware's cache uses) |
 | `tools/fwprep/` | firmware preparation (Go), on device and host alike: AEA/APFS extraction, shared cache (`cache.go`), IOKit registry (`registry.go`), Data volume (`data.go`), launchd job cache (`launchd.go`); built by `scripts/build-fwprep.sh` |
-| `tools/` | `panel.py` (panel and audio link client), `display-relay.c`, `gen_logo.py`, `gen_mig_names.py`, `gen_trap_names.py` |
+| `tools/` | `panel.py` (panel and audio link client), `display-relay.c`, `gen_lunai_branding.py`, `gen_mig_names.py`, `gen_trap_names.py` |
 | `guest/audio/` | speaker and actuator driver loaded by iOS's audio server (built with the iOS SDK, `arm64e`) |
 | `guest/dns/` | IPv4 DNS bridge (`idroid-dns`) for libc and `Network.framework` (`scripts/build-dns.sh`) |
 | `guest/installer/` | IPA installer daemon inside iOS (`scripts/build-installer.sh`) |
 | `gpu/` | hardware rendering: `gpu-host`, patches to `reims-vgpu` and `metal2vulkan`, Metal bundle compat stubs, device records, tests & perf scripts ([gpu/README.md](../gpu/README.md)) |
-| `app/` | the Android app (`dev.idroid.panel`, plain Java + JNI) |
+| `app/` | Android app (`dev.xclipse.runner`; Java namespace `dev.idroid.panel`, plain Java + JNI) |
 | `scripts/` | build, run, boot, demo, test, and symbolication scripts; `device.sh` defines `IDROID_TARGET` (`shell`, `app` or `local`) |
 | `tests/guest/` | self-checking test programs that run as iOS processes (built with the iOS SDK, `arm64e`) |
 | `tests/host/` | tests of `ikernel`'s own parts, run on the device |
 | `docs/` | developer documentation and GPU engineering notes |
-| `site/` | the website, [idroid.run](https://idroid.run/), published to GitHub Pages by `.github/workflows/site.yml` on pushes to `main` |
+| `site/` | inherited upstream iDroid website ([idroid.run](https://idroid.run/)); its Pages workflow is deliberately not used as a LUNAI site |
 | `spikes/p0probe.c` | checks what a host allows (seccomp traps, PAuth keys, etc.) |
 | `work/` *(ignored)* | firmware, root file system, prepared cache; under `work/src`, Apple's open sources for reference (`kernel/gen/` was made from [xnu](https://github.com/apple-oss-distributions/xnu) at `xnu-12377.1.9`) and `reims-vgpu`/`metal2vulkan` working copies |
 | `build/` *(ignored)* | all build outputs |

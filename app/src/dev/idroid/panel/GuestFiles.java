@@ -54,6 +54,7 @@ final class GuestFiles {
     }
 
     private static void camera(Context c, File root) {
+        if (new File(c.getFilesDir(), "keep-camera-plist").exists()) return;
         File staging = new File(c.getFilesDir(), "camera-provider");
         if (copy(c, "assets/camera/", staging) == 0) return;
         try {

@@ -116,7 +116,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private static final float GESTURE_EXCLUSION_WIDTH_DP = 48f;
     private static final long SPLASH_AFTER_MS = 300, SPLASH_FADE_MS = 500;
     /** How wide the robot is, of the panel. */
-    private static final float SPLASH_WIDTH = 0.22f;
+    private static final float SPLASH_WIDTH = 0.62f;
     /** How long iOS may take to say it is ready, once there (the first boot of a Data volume takes minutes). */
     private static final long READY_AT_LATEST_MS = 120_000;
     /** A watch's system has nothing of ours in it to say so: it is taken to be up this long after it is there. */
@@ -189,7 +189,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private final Object drawLock = new Object();  // one drawing at a time: the link's thread, the main one, a boot's
     private PanelLink link;
 
-    private final BootAnimation animation = new BootAnimation();
+    private final BootAnimation animation;
     private long downSince = SystemClock.uptimeMillis();  // guarded by lock; when iOS was last seen missing
     private long splashStart;          // guarded by lock; when the animation began, 0 while it is not shown
     private long splashFade;           // guarded by lock; when it began to fade into the picture, or 0
@@ -202,6 +202,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     PanelView(Context context) {
         super(context);
+        animation = new BootAnimation(context);
         Device device = Device.current(context);
         watch = device == Device.WATCH;
         mac = device == Device.MAC;
@@ -738,7 +739,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     /** The animation `t` seconds in, over the panel; under it, once its story is told, the status. */
     private void drawSplash(Canvas c, float t, float opacity) {
         int saved = opacity < 1 ? c.saveLayerAlpha(screen, (int) (255 * opacity)) : c.save();
-        c.drawColor(Color.BLACK);
+        c.drawColor(Color.WHITE);
+        textPaint.setColor(Color.DKGRAY);
         float unit = screen.width() * SPLASH_WIDTH / BootAnimation.WIDTH;
         float cy = screen.centerY() - (BootAnimation.TOP + BootAnimation.BOTTOM) / 2 * unit;
         animation.draw(c, screen.centerX(), cy, unit, t);
@@ -767,6 +769,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             detail.draw(c);
             c.restore();
         }
+        textPaint.setColor(Color.LTGRAY);
         c.restoreToCount(saved);
     }
 
