@@ -65,6 +65,12 @@ struct Table {
   const struct Base *base;
   const void *methods;
 };
+enum LensKind {
+  LENS_BACK = 0,
+  LENS_BACK_ULTRAWIDE = 1,
+  LENS_FRONT = 2,
+};
+
 struct StreamState {
   pthread_mutex_t lock;
   pthread_cond_t done;
@@ -72,7 +78,8 @@ struct StreamState {
   NSMutableDictionary *properties;
   bool hasStillOutput;
   int width, height;
-  bool front;
+  enum LensKind lens;
+  float zoom;
   int control; /* fd + 1 while active, zero-initialized by Core Media */
   int torchFd; /* /dev/idroid-torch fd + 1 while active */
   float torchLevel;
@@ -86,6 +93,54 @@ struct StreamState {
   pthread_t pumpThread;
   bool hasPumpThread;
 };
+
+static NSString *stream_port_type(enum LensKind lens) {
+  switch (lens) {
+  case LENS_FRONT: return @"PortTypeFront";
+  case LENS_BACK_ULTRAWIDE: return @"PortTypeBackSuperWide";
+  default: return @"PortTypeBack";
+  }
+}
+
+static NSString *stream_unique_id(enum LensKind lens) {
+  switch (lens) {
+  case LENS_FRONT: return @"Front Camera";
+  case LENS_BACK_ULTRAWIDE: return @"Back Ultra Wide Camera";
+  default: return @"Back Camera";
+  }
+}
+
+static const char *stream_device_path(enum LensKind lens) {
+  switch (lens) {
+  case LENS_FRONT: return "/dev/idroid-camera-front-stream";
+  case LENS_BACK_ULTRAWIDE: return "/dev/idroid-camera-ultrawide-stream";
+  default: return "/dev/idroid-camera-stream";
+  }
+}
+
+static void log_unhandled_key(const char *op, CFStringRef k) {
+  static pthread_mutex_t seenLock = PTHREAD_MUTEX_INITIALIZER;
+  static NSMutableSet *seen = nil;
+  if (!k) return;
+  NSString *entry = [NSString stringWithFormat:@"%s:%@", op, (NSString *)k];
+  pthread_mutex_lock(&seenLock);
+  if (!seen) seen = [[NSMutableSet alloc] init];
+  BOOL added = ![seen containsObject:entry];
+  if (added) [seen addObject:entry];
+  pthread_mutex_unlock(&seenLock);
+  if (added) fprintf(stderr, "camera-provider %s\n", [entry UTF8String]);
+}
+
+static bool send_zoom_cmd(int fd, float zoom) {
+  uint8_t pkt[5];
+  pkt[0] = 2;
+  memcpy(pkt + 1, &zoom, sizeof(zoom));
+  ssize_t n;
+  do {
+    n = send(fd, pkt, sizeof(pkt), MSG_DONTWAIT);
+  } while (n < 0 && errno == EINTR);
+  return n == (ssize_t)sizeof(pkt);
+}
 
 static uint64_t torch_now_ns(void) {
   struct timespec ts;
@@ -171,7 +226,7 @@ static bool torch_status_supports_flash(const struct TorchStatus *st) {
 }
 
 static bool torch_host_has_flash(struct StreamState *state) {
-  if (state->front || !state->lockInit) return false;
+  if (state->lens != LENS_BACK || !state->lockInit) return false;
   pthread_mutex_lock(&state->lock);
   if (state->torchFd) {
     torch_drain_locked(state, state->torchFd - 1);
@@ -206,7 +261,7 @@ static bool torch_send_request(int fd, uint32_t on, float level) {
 }
 
 static int torch_set_level(struct StreamState *state, CFTypeRef v) {
-  if (state->front) return -12784;
+  if (state->lens != LENS_BACK) return -12784;
   if (!state->lockInit) return -12780;
   if (!v || ![(id)v isKindOfClass:[NSNumber class]]) return -12780;
   float level = [(NSNumber *)v floatValue];
@@ -327,8 +382,8 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
 
     @"SupportedColorSpaces" : @[ @0 ],
     @"FormatIndex" : @0,
-    @"PortType" : state->front ? @"PortTypeFront" : @"PortTypeBack",
-    @"UniqueID" : state->front ? @"Front Camera" : @"Back Camera"
+    @"PortType" : stream_port_type(state->lens),
+    @"UniqueID" : stream_unique_id(state->lens)
   };
   if (CFEqual(k, CFSTR("TorchLevel"))) {
     if (!torch_host_has_flash(state)) return -12784;
@@ -337,6 +392,13 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
     float level = state->torchLevel;
     pthread_mutex_unlock(&state->lock);
     *out = CFRetain((CFTypeRef) @(level));
+    return 0;
+  }
+  if (CFEqual(k, CFSTR("VideoZoomFactor"))) {
+    pthread_mutex_lock(&state->lock);
+    float zoom = state->zoom > 0.0f ? state->zoom : 1.0f;
+    pthread_mutex_unlock(&state->lock);
+    *out = CFRetain((CFTypeRef) @(zoom));
     return 0;
   }
   pthread_mutex_lock(&state->lock);
@@ -355,6 +417,8 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
     pthread_mutex_unlock(&state->lock);
     if (torch_host_has_flash(state))
       props[@"TorchLevel"] = [NSDictionary dictionary];
+    if (state->lens == LENS_BACK)
+      props[@"VideoZoomFactor"] = [NSDictionary dictionary];
     props[@"StillImageCaptureNow"] = [NSDictionary dictionary];
     props[@"SupportedFormatsArray"] = [NSDictionary dictionary];
     *out = CFRetain((CFTypeRef)props);
@@ -387,7 +451,11 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
       CFRelease(fmt);
     }
   }
-  return *out ? 0 : -12784;
+  if (!*out) {
+    log_unhandled_key("copy", k);
+    return -12784;
+  }
+  return 0;
 }
 static int set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
   if (CFEqual(k, CFSTR("FormatIndex")))
@@ -408,6 +476,22 @@ static int set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
     }
     pthread_mutex_unlock(&state->lock);
     return err;
+  }
+  if ((CFEqual(k, CFSTR("VideoZoomFactor")) || CFEqual(k, CFSTR("ZoomFactor"))) &&
+      v && [(id)v isKindOfClass:[NSNumber class]]) {
+    float zoom = [(NSNumber *)v floatValue];
+    if (!isnan(zoom) && !isinf(zoom) && zoom > 0.0f) {
+      pthread_mutex_lock(&state->lock);
+      state->zoom = zoom;
+      if (state->lens == LENS_BACK && state->control)
+        (void)send_zoom_cmd(state->control - 1, zoom);
+      pthread_mutex_unlock(&state->lock);
+    }
+  } else if (!CFEqual(k, CFSTR("VideoOutputsEnabled")) &&
+             !CFEqual(k, CFSTR("VideoOutputHandlers")) &&
+             !CFEqual(k, CFSTR("VideoOutputConfigurations")) &&
+             !CFEqual(k, CFSTR("VideoOutputsColorInfo"))) {
+    log_unhandled_key("set", k);
   }
   id old = nil;
   pthread_mutex_lock(&state->lock);
@@ -508,7 +592,7 @@ static bool supported_size(struct FrameSize size) {
          (uint64_t)size.width * size.height <= 4096 * 3072;
 }
 
-static void pump(CFTypeRef stream, int fd, uint64_t session, NSArray *outputs, bool front) {
+static void pump(CFTypeRef stream, int fd, uint64_t session, NSArray *outputs, enum LensKind lens) {
   struct StreamState *state = CMBaseObjectGetDerivedStorage(stream);
   uint8_t *buf = NULL;
   int count = 0;
@@ -561,7 +645,7 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, NSArray *outputs, b
                                 kCVImageBufferYCbCrMatrix_ITU_R_601_4,
                                 kCVAttachmentMode_ShouldPropagate);
           CVBufferSetAttachment(pixel, CFSTR("MetadataDictionary"),
-                                (CFTypeRef) @{@"PortType" : front ? @"PortTypeFront" : @"PortTypeBack"},
+                                (CFTypeRef) @{@"PortType" : stream_port_type(lens)},
                                 kCVAttachmentMode_ShouldPropagate);
           emit(pixel, pts);
           if (output == outputs.firstObject)
@@ -629,12 +713,11 @@ static int start_stream(CFTypeRef stream) {
     pthread_mutex_unlock(&state->lock);
     return -12780;
   }
-  bool front = state->front;
+  enum LensKind lens = state->lens;
   uint64_t expectedSession = state->session;
   pthread_mutex_unlock(&state->lock);
 
-  int fd = open(front ? "/dev/idroid-camera-front-stream" : "/dev/idroid-camera-stream",
-                O_RDWR | O_CLOEXEC);
+  int fd = open(stream_device_path(lens), O_RDWR | O_CLOEXEC);
   if (fd < 0) {
     perror("camera-provider open");
     return -12780;
@@ -665,13 +748,15 @@ static int start_stream(CFTypeRef stream) {
   uint64_t session = ++state->session;
   state->hasStillOutput = hasStillOutput;
   state->control = control + 1;
+  if (lens == LENS_BACK && state->zoom > 0.0f && state->zoom != 1.0f)
+    (void)send_zoom_cmd(control, state->zoom);
   state->pumping = true;
   state->hasPumpThread = false;
   CFRetain(stream);
   pthread_mutex_unlock(&state->lock);
   dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0),
                  ^{
-                   pump(stream, fd, session, outputs, front);
+                   pump(stream, fd, session, outputs, lens);
                  });
   return 0;
 }
@@ -742,8 +827,15 @@ int ISPCaptureDeviceCreate(CFAllocatorRef alloc, CFTypeRef deviceID,
   NSArray *devices = profile[@"AVCaptureDevices"];
   for (NSDictionary *device in devices) {
     NSString *name = device[@"uniqueName"];
-    BOOL front = [name isEqualToString:@"Front Camera"];
-    if (!front && ![name isEqualToString:@"Back Camera"]) continue;
+    enum LensKind lens;
+    if ([name isEqualToString:@"Front Camera"])
+      lens = LENS_FRONT;
+    else if ([name isEqualToString:@"Back Camera"])
+      lens = LENS_BACK;
+    else if ([name isEqualToString:@"Back Ultra Wide Camera"])
+      lens = LENS_BACK_ULTRAWIDE;
+    else
+      continue;
     NSDictionary *formats = device[@"MultiStream"][@"FigCaptureStreamFormats"];
     // Prepared profiles have one physical stream format per wide-angle lens.
     NSDictionary *format = formats.count == 1 ? [formats allValues].firstObject : nil;
@@ -757,7 +849,8 @@ int ISPCaptureDeviceCreate(CFAllocatorRef alloc, CFTypeRef deviceID,
     state->lockInit = true;
     state->width = [format[@"SensorWidth"] intValue];
     state->height = [format[@"SensorHeight"] intValue];
-    state->front = front;
+    state->lens = lens;
+    state->zoom = 1.0f;
     state->properties = [device[@"iDroidLensProperties"] mutableCopy];
     [streams addObject:(id)stream];
     CFRelease(stream);

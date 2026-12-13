@@ -21,6 +21,23 @@ func TestCameraInstallAndUpgrade(t *testing.T) {
 	for _, name := range []string{"Back Camera", "Front Camera"} {
 		devices = append(devices, map[string]any{"uniqueName": name, "MultiStream": map[string]any{"AVCaptureSessionPresets": map[string]any{"Common": map[string]any{}, "Photo": map[string]any{}, "Video": map[string]any{}}}})
 	}
+	devices = append(devices,
+		map[string]any{
+			"uniqueName":                  "Back Ultra Wide Camera",
+			"baseCaptureDeviceUniqueName": "Back Camera",
+			"MultiStream":                 map[string]any{"AVCaptureDeviceFormats": map[string]any{"12MP": map[string]any{}}},
+		},
+		map[string]any{
+			"uniqueName":                  "Back Dual Wide Camera",
+			"baseCaptureDeviceUniqueName": "Back Camera",
+			"stillImageDepthDataType":     8,
+			"synchronizedStreamsBaseZoomFactorCalibrations": map[string]any{
+				"PortTypeBack":          map[string]any{"referenceSensorReadoutWidth": 4032},
+				"PortTypeBackSuperWide": map[string]any{"referenceSensorReadoutWidth": 4032},
+			},
+			"MultiStream": map[string]any{"AVCaptureDeviceFormats": map[string]any{"12MP": map[string]any{}}},
+		},
+	)
 	if err := writePlist(profilePath, map[string]any{
 		"AVCaptureDevices": devices,
 		"AVCaptureDeviceCommonSettings": map[string]any{
@@ -103,6 +120,14 @@ func TestCameraInstallAndUpgrade(t *testing.T) {
 	}
 	if len(got["AVCaptureDevices"].([]any)) != 2 {
 		t.Fatal("upgrade lost the front camera")
+	}
+	dual := `{"Back Camera":{"width":4080,"height":3060},"Back Ultra Wide Camera":{"width":4000,"height":3000,"hasAutoFocus":false},"Front Camera":{"width":3648,"height":2736}}`
+	run("updated", dual)
+	if _, err := plist.Unmarshal(read(profilePath), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got["AVCaptureDevices"].([]any)) != 4 {
+		t.Fatalf("dual-wide config expected 4 devices (incl. Back Dual Wide Camera), got %d", len(got["AVCaptureDevices"].([]any)))
 	}
 	common := got["AVCaptureDeviceCommonSettings"].(map[string]any)
 	pools := common["initialMemoryPoolSizeDistributionsMB"].(map[string]any)

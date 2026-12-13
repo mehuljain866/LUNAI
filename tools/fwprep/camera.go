@@ -34,7 +34,8 @@ func cameraCmd(args []string) error {
 		return err
 	}
 	for name, lens := range lenses {
-		if (name != "Front Camera" && name != "Back Camera") || lens.Width <= 0 || lens.Height <= 0 ||
+		if (name != "Front Camera" && name != "Back Camera" && name != "Back Ultra Wide Camera") ||
+			lens.Width <= 0 || lens.Height <= 0 ||
 			lens.Width > 4096 || lens.Height > 4096 || lens.Width*lens.Height > 4096*3072 || (lens.Width|lens.Height)&1 != 0 {
 			return fmt.Errorf("unsupported camera %q geometry %dx%d", name, lens.Width, lens.Height)
 		}
@@ -85,7 +86,33 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens) ([]byte
 		return nil, err
 	}
 	devices, _ := profile["AVCaptureDevices"].([]any)
+	byName := map[string]map[string]any{}
+	for _, entry := range devices {
+		if d, ok := entry.(map[string]any); ok {
+			if name, ok := d["uniqueName"].(string); ok {
+				byName[name] = d
+			}
+		}
+	}
+	presetKeys := func(device map[string]any) map[string]any {
+		multi, _ := device["MultiStream"].(map[string]any)
+		if p, _ := multi["AVCaptureSessionPresets"].(map[string]any); len(p) > 0 {
+			return p
+		}
+		if baseName, _ := device["baseCaptureDeviceUniqueName"].(string); baseName != "" {
+			if base, ok := byName[baseName]; ok {
+				bm, _ := base["MultiStream"].(map[string]any)
+				if p, _ := bm["AVCaptureSessionPresets"].(map[string]any); len(p) > 0 {
+					return p
+				}
+			}
+		}
+		return nil
+	}
+
 	var active []any
+	configured := 0
+	var backFormats map[string]any
 	for _, entry := range devices {
 		device, _ := entry.(map[string]any)
 		name, _ := device["uniqueName"].(string)
@@ -93,9 +120,8 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens) ([]byte
 		if !ok {
 			continue
 		}
-		multi, _ := device["MultiStream"].(map[string]any)
-		presets, _ := multi["AVCaptureSessionPresets"].(map[string]any)
-		if len(presets) == 0 {
+		tmpl := presetKeys(device)
+		if len(tmpl) == 0 {
 			return nil, fmt.Errorf("%s has no D27 session presets", name)
 		}
 		format := fmt.Sprintf("%dx%d", lens.Width, lens.Height)
@@ -106,8 +132,10 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens) ([]byte
 			video = "720p30"
 			formats[video] = map[string]any{"Width": 1280, "Height": 720, "CaptureStreamFormat": format, "MaxFrameRateOverride": 30}
 		}
-		for p := range presets {
+		presets := make(map[string]any, len(tmpl))
+		for p := range tmpl {
 			if p == "Common" {
+				presets[p] = map[string]any{}
 				continue
 			}
 			f := video
@@ -132,10 +160,36 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens) ([]byte
 			}
 		}
 		device["iDroidLensProperties"] = props
+		if name == "Back Camera" {
+			backFormats = formats
+		}
 		active = append(active, device)
+		configured++
 	}
-	if len(active) == 0 || len(active) != len(lenses) {
+	if configured == 0 || configured != len(lenses) {
 		return nil, fmt.Errorf("no matching D27 profile for the available lenses")
+	}
+	// Expose Back Dual Wide Camera when both Back Camera and Back Ultra Wide Camera exist.
+	if back, hasBack := lenses["Back Camera"]; hasBack {
+		if uw, hasUW := lenses["Back Ultra Wide Camera"]; hasUW {
+			if dual, ok := byName["Back Dual Wide Camera"]; ok {
+				dualFormats := map[string]any{}
+				for k := range backFormats {
+					dualFormats[k] = map[string]any{}
+				}
+				dual["MultiStream"] = map[string]any{"AVCaptureDeviceFormats": dualFormats}
+				if cals, ok := dual["synchronizedStreamsBaseZoomFactorCalibrations"].(map[string]any); ok {
+					if m, ok := cals["PortTypeBack"].(map[string]any); ok {
+						m["referenceSensorReadoutWidth"] = back.Width
+					}
+					if m, ok := cals["PortTypeBackSuperWide"].(map[string]any); ok {
+						m["referenceSensorReadoutWidth"] = uw.Width
+					}
+				}
+				delete(dual, "stillImageDepthDataType")
+				active = append(active, dual)
+			}
+		}
 	}
 	profile["AVCaptureDevices"] = active
 	// Trim the firmware's large initial camera memory pools and turn off Apple-ISP/Neural
